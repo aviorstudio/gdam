@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Resolve, install, and publish GitHub-hosted addon releases for Godot projects.">
+  <meta name="theme-color" content="#101419">
+  <meta property="og:title" content="Quickstart · gdam">
+  <meta property="og:description" content="Resolve, install, and publish GitHub-hosted addon releases for Godot projects.">
+  <meta property="og:image" content="http://www.gdam.dev/assets/install.png">
+  <title>Quickstart · gdam</title>
+  <link rel="canonical" href="http://www.gdam.dev/start/">
+  <link rel="icon" href="../assets/gdam.svg">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="../" aria-label="gdam home"><img src="../assets/gdam.svg" width="31" height="31" alt="">gdam</a>
+      <nav class="navigation" aria-label="Main navigation"><a href="../start/" aria-current="page">Quickstart</a><a href="../docs/">Docs</a><a href="https://github.com/aviorstudio/gdam">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+<div class="docs-layout wrap">
+  <aside class="on-page">
+    <nav aria-label="On this page">
+      <a href="#install">Install the CLI</a>
+      <a href="#add">Add your first addon</a>
+      <a href="#repeat">Restore the same addons</a>
+    </nav>
+  </aside>
+  <article class="article">
+    <h1 class="visually-hidden">Quickstart</h1>
+<section>
+  <h2 id="install">Install the CLI</h2>
+<p>The shell installer handles x86-64 and arm64 on Linux and macOS. It verifies the archive checksum and puts <code>gdam</code> in <code>~/.local/bin</code>. Add that directory to your <code>PATH</code> if needed.</p><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>curl -fsSL https://raw.githubusercontent.com/aviorstudio/gdam/main/scripts/install_cli.sh | sh</code><button type="button" class="copy" data-copy aria-label="Copy install gdam command" title="Copy" hidden></button></div></div><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam --version</code><button type="button" class="copy" data-copy aria-label="Copy check the version command" title="Copy" hidden></button></div></div><p>On Windows, extract the archive for your architecture from <a href="https://github.com/aviorstudio/gdam/releases/latest">GitHub Releases</a> and put <code>gdam.exe</code> on your <code>PATH</code>.</p>
+</section><section>
+  <h2 id="add">Add your first addon</h2>
+<p>In the directory containing <code>project.godot</code>, initialize the manifest and add a release from the <a href="https://app.gdam.dev/">addon registry</a>. This example pins the GD Audio release by its exact tag.</p><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam init</code><button type="button" class="copy" data-copy aria-label="Copy create gdam.toml command" title="Copy" hidden></button></div></div><figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam add @aviorstudio/gd-audio@v0.0.2</code><button type="button" class="copy" data-copy aria-label="Copy install GD Audio command" title="Copy" hidden></button></figcaption><img src="../assets/install.png" width="900" height="520" alt="gdam installs GD Audio v0.0.2, enables its plugin, and records the tag in gdam.toml." loading="lazy"></figure><p>The CLI writes the chosen tag to <code>gdam.toml</code>, records resolved assets in <code>gdam.lock</code>, and installs the addon under <code>res://addons/</code>.</p>
+</section><section>
+  <h2 id="repeat">Restore the same addons</h2>
+<p>Commit <code>gdam.toml</code> and <code>gdam.lock</code>. In a new checkout, require the lock file to match the manifest so an unexpected change fails the install.</p><figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam install --frozen-lockfile</code><button type="button" class="copy" data-copy aria-label="Copy restore from the lock command" title="Copy" hidden></button></figcaption><img src="../assets/lock.png" width="900" height="520" alt="A frozen install restores GD Audio. The lock records the tag, asset identity, and install path." loading="lazy"></figure><p>See <a href="../docs/#usage">Usage</a> for updates, removals, and local development links.</p>
+</section>
+
+  </article>
+</div>
+  </main>
+</body>
+</html>

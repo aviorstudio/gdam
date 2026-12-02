@@ -1,84 +1,37 @@
-<!DOCTYPE html><html lang="en"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Install, link, remove and publish Godot addons from GitHub release assets, through a small CLI and a public registry. One manifest, no account needed to install."><meta name="theme-color" content="#edf3ff"><meta name="robots" content="index, follow"><link rel="canonical" href="https://www.gdam.dev/"><link rel="icon" type="image/svg+xml" href="./favicon.svg"><meta property="og:type" content="website"><meta property="og:site_name" content="gdam"><meta property="og:title" content="gdam — Godot Addon Manager"><meta property="og:description" content="Install, link, remove and publish Godot addons from GitHub release assets, through a small CLI and a public registry. One manifest, no account needed to install."><meta property="og:url" content="https://www.gdam.dev/"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="gdam — Godot Addon Manager"><meta name="twitter:description" content="Install, link, remove and publish Godot addons from GitHub release assets, through a small CLI and a public registry. One manifest, no account needed to install."><meta name="generator" content="Astro v5.18.1"><title>gdam — Godot Addon Manager</title><script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"gdam","alternateName":"Godot Addon Manager","url":"https://gdam.dev","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Install, link, remove and publish Godot addons from GitHub release assets, through a small CLI and a public registry. One manifest, no account needed to install.","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is gdam?","acceptedAnswer":{"@type":"Answer","text":"gdam is a package manager for Godot addons. A small Rust CLI installs, links, removes and publishes addons from GitHub release assets, and a public registry records each exact, case-sensitive Release tag. It is MIT licensed and ships as a single static binary for Linux, macOS and Windows."}},{"@type":"Question","name":"Do I need an account to install addons?","acceptedAnswer":{"@type":"Answer","text":"No. Reads from the registry are public and anonymous, and the CLI ships no credentials of its own. An owner-scoped secret key is only needed to publish, and it can only cut releases for addons that already exist under that owner."}},{"@type":"Question","name":"How does gdam handle an addon I am developing locally?","acceptedAnswer":{"@type":"Answer","text":"gdam link points an addon at a directory on your disk and records that in a separate gdam.link.json file. The published manifest, gdam.json, keeps only addon names and exact Release tags, so building against a local checkout never changes what your project ships. gdam unlink puts the tagged release back."}},{"@type":"Question","name":"Where does gdam install addons?","acceptedAnswer":{"@type":"Answer","text":"Into res://addons/@owner_repo/, regardless of what the release asset was named. Publishing records one exact, case-sensitive GitHub Release tag and an asset; the extracted package root must include plugin.cfg, and gdam installs it using its own naming convention."}}]}]</script><link rel="stylesheet" href="./_astro/index.T3HuqAmM.css"></head> <body><a class="skip-link" href="#main-content">Skip to content</a> <div class="folio" data-astro-cid-j7pv25f6> <header class="topbar" data-astro-cid-j7pv25f6> <a class="wordmark" href="./" data-astro-cid-j7pv25f6>
-gdam
-</a> <nav aria-label="Main" data-astro-cid-j7pv25f6> <a href="#install" data-astro-cid-j7pv25f6>Install</a> <a href="https://app.gdam.dev" data-astro-cid-j7pv25f6>Registry ↗</a> <a href="https://github.com/aviorstudio/gdam" data-astro-cid-j7pv25f6>GitHub ↗</a> </nav> </header> <main id="main-content" data-astro-cid-j7pv25f6> <section class="package-cover" data-astro-cid-j7pv25f6> <div data-astro-cid-j7pv25f6> <p class="tag" data-astro-cid-j7pv25f6>THE GODOT ADDON MANAGER</p> <h1 data-astro-cid-j7pv25f6>
-Godot addons.
-<br data-astro-cid-j7pv25f6> <em data-astro-cid-j7pv25f6>All in place.</em> </h1> <p data-astro-cid-j7pv25f6>
-One manifest for the addons your project needs. Exact GitHub Release tags. A single command to put
-						everything where it belongs.
-</p> <div class="cover-actions" data-astro-cid-j7pv25f6> <a class="cta" href="https://app.gdam.dev/register" data-astro-cid-j7pv25f6>Join the waitlist ↗</a> <a class="registry-link" href="https://app.gdam.dev" data-astro-cid-j7pv25f6>Explore the registry ↗</a> </div> <p class="source-label" data-astro-cid-j7pv25f6>OPEN SOURCE / NO ACCOUNT TO INSTALL</p> </div> <div class="package-map" data-astro-cid-j7pv25f6> <div class="map-head" data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>YOUR PROJECT / DEPENDENCY MAP</span> <b data-astro-cid-j7pv25f6>+</b> </div> <div class="manifest-node" data-astro-cid-j7pv25f6> <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" data-astro-cid-j7pv25f6> <path d="M8 3h11l7 7v19H8Z M19 3v8h7" fill="none" stroke="currentColor" stroke-width="1.5" data-astro-cid-j7pv25f6></path> </svg> <div data-astro-cid-j7pv25f6> <strong data-astro-cid-j7pv25f6>gdam.json</strong> <span data-astro-cid-j7pv25f6>Names + exact Release tags</span> </div> </div> <div class="map-connector" data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>↓</span> <code data-astro-cid-j7pv25f6>gdam install</code> <span data-astro-cid-j7pv25f6>↓</span> </div> <div class="addon-grid" data-astro-cid-j7pv25f6> <article data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>01 / ADDON</span> <b data-astro-cid-j7pv25f6>gd-router</b> <small data-astro-cid-j7pv25f6>v0.0.2</small> </article> <article data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>02 / ADDON</span> <b data-astro-cid-j7pv25f6>gd-observe</b> <small data-astro-cid-j7pv25f6>gd-v0.0.3</small> </article> </div> <div class="map-output" data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>DESTINATION</span> <code data-astro-cid-j7pv25f6>res://addons/</code> <b data-astro-cid-j7pv25f6>✓</b> </div> </div> </section> <section class="package-start" id="install" data-astro-cid-j7pv25f6> <div data-astro-cid-j7pv25f6> <p class="tag" data-astro-cid-j7pv25f6>A SMALL TOOL. A TIDIER PROJECT.</p> <h2 class="section-heading" data-astro-cid-j7pv25f6>
-Start with
-<br data-astro-cid-j7pv25f6>
-your first addon.
-</h2> <p data-astro-cid-j7pv25f6>Install the CLI, create a manifest in your Godot project, then add an addon from the registry.</p> <a href="https://github.com/aviorstudio/gdam" data-astro-cid-j7pv25f6>Installation guide ↗</a> </div> <div class="onboarding-terminal" data-astro-cid-j7pv25f6> <div class="terminal-bar" data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>GODOT PROJECT / QUICK START</span> <span data-astro-cid-j7pv25f6>↗</span> </div> <p data-astro-cid-j7pv25f6>curl</p> <div class="install-command-row" data-install-command data-astro-cid-nwosd7fx> <pre class="install-command-code" data-astro-cid-nwosd7fx><code data-astro-cid-nwosd7fx>curl -fsSL https://gdam.dev/install | sh</code></pre> <button class="install-copy" type="button" data-copy-command aria-label="Copy curl install command" title="Copy curl install command" hidden data-astro-cid-nwosd7fx> <svg class="copy-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" data-astro-cid-nwosd7fx> <rect x="8" y="8" width="12" height="12" rx="2" data-astro-cid-nwosd7fx></rect> <path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" data-astro-cid-nwosd7fx></path> </svg> <svg class="copied-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" data-astro-cid-nwosd7fx><path d="m5 12 4 4L19 6" data-astro-cid-nwosd7fx></path></svg> <span class="copy-status" data-copy-label aria-hidden="true" data-astro-cid-nwosd7fx>Copy</span> </button> <span class="copy-status" role="status" aria-live="polite" data-copy-status data-astro-cid-nwosd7fx></span> </div>  <p data-astro-cid-j7pv25f6>mise</p> <div class="install-command-row" data-install-command data-astro-cid-nwosd7fx> <pre class="install-command-code" data-astro-cid-nwosd7fx><code data-astro-cid-nwosd7fx>mise use --global github:aviorstudio/gdam@latest</code></pre> <button class="install-copy" type="button" data-copy-command aria-label="Copy mise install command" title="Copy mise install command" hidden data-astro-cid-nwosd7fx> <svg class="copy-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" data-astro-cid-nwosd7fx> <rect x="8" y="8" width="12" height="12" rx="2" data-astro-cid-nwosd7fx></rect> <path d="M16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" data-astro-cid-nwosd7fx></path> </svg> <svg class="copied-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" data-astro-cid-nwosd7fx><path d="m5 12 4 4L19 6" data-astro-cid-nwosd7fx></path></svg> <span class="copy-status" data-copy-label aria-hidden="true" data-astro-cid-nwosd7fx>Copy</span> </button> <span class="copy-status" role="status" aria-live="polite" data-copy-status data-astro-cid-nwosd7fx></span> </div>  <pre data-astro-cid-j7pv25f6>$ gdam init
-<span data-astro-cid-j7pv25f6>created gdam.json</span>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Resolve, install, and publish GitHub-hosted addon releases for Godot projects.">
+  <meta name="theme-color" content="#101419">
+  <meta property="og:title" content="gdam">
+  <meta property="og:description" content="Resolve, install, and publish GitHub-hosted addon releases for Godot projects.">
+  <meta property="og:image" content="http://www.gdam.dev/assets/install.png">
+  <title>gdam</title>
+  <link rel="canonical" href="http://www.gdam.dev/">
+  <link rel="icon" href="./assets/gdam.svg">
+  <link rel="stylesheet" href="./assets/site.css">
+  <script src="./assets/site.js" defer></script>
+  <script>const to = ({"#install": "start/#install", "#main-content": "./#main"})[location.hash]; if (to) location.replace(to);</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="./" aria-label="gdam home"><img src="./assets/gdam.svg" width="31" height="31" alt="">gdam</a>
+      <nav class="navigation" aria-label="Main navigation"><a href="./start/">Quickstart</a><a href="./docs/">Docs</a><a href="https://github.com/aviorstudio/gdam">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+<section class="hero wrap"><div class="hero-copy"><h1>Manage your <em>Godot addons.</em></h1><p class="lede">Add GitHub releases to a Godot project, commit the exact versions, and restore the same addon set on another machine.</p><div class="actions"><a class="button primary" href="./start/">Get started</a><a class="button secondary" href="./docs/">Read the docs</a></div></div>
+<div role="group" aria-label="Example previews"><div class="showcase"><figure id="showcase-1" class="showcase-panel"><img src="./assets/install.png" width="900" height="520" alt="gdam installs GD Audio v0.0.2, enables its plugin, and records the tag in gdam.toml." style="aspect-ratio: 900 / 560; object-fit: contain"></figure>
+<figure id="showcase-2" class="showcase-panel" hidden><img src="./assets/lock.png" width="900" height="520" alt="A frozen install restores GD Audio. The lock records the tag, asset identity, and install path." loading="lazy" style="aspect-ratio: 900 / 560; object-fit: contain"></figure>
+<figure id="showcase-3" class="showcase-panel" hidden><img src="./assets/offline.png" width="900" height="520" alt="An offline install restores GD Audio from a previously populated archive cache." loading="lazy" style="aspect-ratio: 900 / 560; object-fit: contain"></figure></div><div class="showcase-controls" role="group" aria-label="Select an example" aria-describedby="showcase-playback" hidden><button type="button" aria-label="Add a pinned release" title="Add a pinned release" aria-pressed="true" aria-controls="showcase-1"></button>
+<button type="button" aria-label="Restore from a lock file" title="Restore from a lock file" aria-pressed="false" aria-controls="showcase-2"></button>
+<button type="button" aria-label="Install without a network" title="Install without a network" aria-pressed="false" aria-controls="showcase-3"></button></div><p class="visually-hidden" id="showcase-playback">Selecting an example stops automatic rotation.</p></div>
+</section>
 
-$ gdam add @aviorstudio/gd-router
-<span data-astro-cid-j7pv25f6>installed @aviorstudio/gd-router@v0.0.2</span>
-
-$ gdam install
-<span data-astro-cid-j7pv25f6>same manifest → same addon tags</span></pre> <div class="terminal-note" data-astro-cid-j7pv25f6>ILLUSTRATIVE SESSION · MIT · LINUX, MACOS & WINDOWS</div> </div> </section> <section class="card-grid" data-astro-cid-j7pv25f6> <article data-astro-cid-j7pv25f6> <p class="tag" data-astro-cid-j7pv25f6>01 / PIN</p> <h3 data-astro-cid-j7pv25f6>Release tags stay explicit.</h3> <p data-astro-cid-j7pv25f6>The manifest records exact, case-sensitive tags. Without a tag, gdam selects the newest stable Release.</p> </article> <article data-astro-cid-j7pv25f6> <p class="tag" data-astro-cid-j7pv25f6>02 / LINK</p> <h3 data-astro-cid-j7pv25f6>Room for local work.</h3> <p data-astro-cid-j7pv25f6>
-Edit an addon next door. Its local path belongs in <code data-astro-cid-j7pv25f6>gdam.link.json</code>, separate from the manifest
-						you commit.
-</p> </article> <article data-astro-cid-j7pv25f6> <p class="tag" data-astro-cid-j7pv25f6>03 / PUBLISH</p> <h3 data-astro-cid-j7pv25f6>Your releases stay yours.</h3> <p data-astro-cid-j7pv25f6>The registry points to GitHub Release assets. Publishing uses an owner-scoped secret key.</p> </article> </section> <section class="repo-section" aria-label="What gdam writes into your repository" data-astro-cid-j7pv25f6> <div class="section-head" data-astro-cid-j7pv25f6> <p class="eyebrow" data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6></span> Two files, one job each
-</p> <h2 data-astro-cid-j7pv25f6>What ends up in your repo.</h2> <p data-astro-cid-j7pv25f6>
-The session above wrote both of these. <code data-astro-cid-j7pv25f6>gdam.json</code> is the one you commit: it records exact tags
-						for <code data-astro-cid-j7pv25f6>gd-observe</code> and <code data-astro-cid-j7pv25f6>gd-router</code>, and lists
-<code data-astro-cid-j7pv25f6>gd-gesture</code> with no tag because that addon is linked locally.
-</p> <p class="aside" data-astro-cid-j7pv25f6>
-Where that link actually points lives in <code data-astro-cid-j7pv25f6>gdam.link.json</code> — an absolute path on one machine,
-						which is exactly the kind of thing that must never reach anyone else's checkout. Keeping the two apart is
-						the whole reason there are two.
-</p> </div> <div class="files" data-astro-cid-j7pv25f6> <div class="file" data-astro-cid-j7pv25f6> <div class="file-bar" data-astro-cid-j7pv25f6> <span class="icon" data-astro-cid-j7pv25f6><svg version="1.1" width="12" height="12" viewBox="0 0 16 16" class="octicon octicon-file-code" aria-hidden="true" data-component="Octicon"><path d="M4 1.75C4 .784 4.784 0 5.75 0h5.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v8.586A1.75 1.75 0 0 1 14.25 15h-9a.75.75 0 0 1 0-1.5h9a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 10 4.25V1.5H5.75a.25.25 0 0 0-.25.25v2.5a.75.75 0 0 1-1.5 0Zm1.72 4.97a.75.75 0 0 1 1.06 0l2 2a.75.75 0 0 1 0 1.06l-2 2a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.47-1.47-1.47-1.47a.75.75 0 0 1 0-1.06ZM3.28 7.78 1.81 9.25l1.47 1.47a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-2-2a.75.75 0 0 1 0-1.06l2-2a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Zm8.22-6.218V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"></path></svg></span> gdam.json <i data-astro-cid-j7pv25f6>commit this</i> </div> <pre data-astro-cid-j7pv25f6>&#123;
-  "addons": &#123;
-    "@aviorstudio/gd-gesture": &#123;&#125;,
-    "@aviorstudio/gd-observe": &#123;
-      "tag": "gd-v0.0.3"
-    &#125;,
-    "@aviorstudio/gd-router": &#123;
-      "tag": "v0.0.2"
-    &#125;
-  &#125;
-&#125;</pre> </div> <div class="file" data-astro-cid-j7pv25f6> <div class="file-bar" data-astro-cid-j7pv25f6> <span class="icon" data-astro-cid-j7pv25f6><svg version="1.1" width="12" height="12" viewBox="0 0 16 16" class="octicon octicon-file-code" aria-hidden="true" data-component="Octicon"><path d="M4 1.75C4 .784 4.784 0 5.75 0h5.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v8.586A1.75 1.75 0 0 1 14.25 15h-9a.75.75 0 0 1 0-1.5h9a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 10 4.25V1.5H5.75a.25.25 0 0 0-.25.25v2.5a.75.75 0 0 1-1.5 0Zm1.72 4.97a.75.75 0 0 1 1.06 0l2 2a.75.75 0 0 1 0 1.06l-2 2a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.47-1.47-1.47-1.47a.75.75 0 0 1 0-1.06ZM3.28 7.78 1.81 9.25l1.47 1.47a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-2-2a.75.75 0 0 1 0-1.06l2-2a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Zm8.22-6.218V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"></path></svg></span> gdam.link.json <i data-astro-cid-j7pv25f6>yours alone</i> </div> <pre data-astro-cid-j7pv25f6>&#123;
-  "addons": &#123;
-    "@aviorstudio/gd-gesture": &#123;
-      "enabled": true,
-      "path": "/home/you/code/roguelike/gd-gesture"
-    &#125;
-  &#125;
-&#125;</pre> </div> </div> </section> <details class="reference" data-astro-cid-j7pv25f6> <summary data-astro-cid-j7pv25f6>Commands, GitHub Actions and download integrity</summary> <section class="surface" data-astro-cid-j7pv25f6> <div class="section-head" data-astro-cid-j7pv25f6> <h2 data-astro-cid-j7pv25f6>The whole command surface.</h2> <p data-astro-cid-j7pv25f6>
-Nine commands, and three environment variables behind them:
-<code data-astro-cid-j7pv25f6>GDAM_API_URL</code> to point the CLI at another registry,
-<code data-astro-cid-j7pv25f6>GDAM_SECRET_KEY</code> to publish from CI, and an optional
-<code data-astro-cid-j7pv25f6>GITHUB_TOKEN</code> when release downloads start hitting GitHub's rate limit.
-</p> <p class="aside" data-astro-cid-j7pv25f6>
-Without a tag, gdam resolves the newest stable (non-prerelease) Release. Exact tags may select prereleases
-							and are case-sensitive: <code data-astro-cid-j7pv25f6>Release-1</code> and
-<code data-astro-cid-j7pv25f6>release-1</code> are different.
-</p> <pre class="yaml" data-astro-cid-j7pv25f6><span class="key" data-astro-cid-j7pv25f6>- uses:</span> aviorstudio/gdam-actions/install@v0.1.0
-  <span class="key" data-astro-cid-j7pv25f6>with:</span>
-    <span class="key" data-astro-cid-j7pv25f6>version:</span> v0.0.8
-
-<span class="key" data-astro-cid-j7pv25f6>- uses:</span> aviorstudio/gdam-actions/publish@v0.1.0
-  <span class="key" data-astro-cid-j7pv25f6>with:</span>
-    <span class="key" data-astro-cid-j7pv25f6>tag:</span> &#36;&#123;&#123; steps.release.outputs.tag &#125;&#125;
-    <span class="key" data-astro-cid-j7pv25f6>asset:</span> &#36;&#123;&#123; steps.release.outputs.asset &#125;&#125;
-    <span class="key" data-astro-cid-j7pv25f6>secret-key:</span> &#36;&#123;&#123; secrets.GDAM_SECRET_KEY &#125;&#125;</pre> <p class="aside pin-note" data-astro-cid-j7pv25f6>
-Exact release tags make the snippet readable and reproducible under the project's no-move policy, but Git
-							tags can be moved or deleted. A Full 40-character commit SHA is the strongest GitHub Actions pin; use
-<code data-astro-cid-j7pv25f6>15042aa1ff1e28f5e97828384b78a25c63d0199e</code> when immutability is required.
-</p> <p class="aside integrity" data-astro-cid-j7pv25f6> <strong data-astro-cid-j7pv25f6>What v0.0.8 enforces.</strong> Registry requests time out after 30 seconds and responses are
-							limited to 4 MiB. Asset downloads use the immutable asset-ID endpoint, time out after two minutes, follow
-							at most five redirects, remove authorization on a cross-origin redirect, and stop at 128 MiB. gdam checks
-							the registered release, commit, asset identity and mandatory SHA-256 digest before extraction, and detects
-							a truncated declared download. Extraction rejects absolute paths, <code data-astro-cid-j7pv25f6>..</code> traversal, backslashes
-							and symlinks, with at most 10,000 entries and 512 MiB total uncompressed content. The resulting package
-							root must contain <code data-astro-cid-j7pv25f6>plugin.cfg</code>.
-</p> </div> <table data-astro-cid-j7pv25f6> <thead data-astro-cid-j7pv25f6> <tr data-astro-cid-j7pv25f6> <th scope="col" data-astro-cid-j7pv25f6>Command</th> <th scope="col" data-astro-cid-j7pv25f6>Does</th> </tr> </thead> <tbody data-astro-cid-j7pv25f6> <tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam init</code> </th> <td data-astro-cid-j7pv25f6>Write gdam.json in this Godot project</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam add @user/addon[@tag]</code> </th> <td data-astro-cid-j7pv25f6>Resolve it, install it, record its exact Release tag</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam install</code> </th> <td data-astro-cid-j7pv25f6>Install every exact tag the manifest records</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam remove @user/addon</code> </th> <td data-astro-cid-j7pv25f6>Take it out, and out of the manifest</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam link @user/addon [path]</code> </th> <td data-astro-cid-j7pv25f6>Point it at a checkout on your disk</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam unlink @user/addon</code> </th> <td data-astro-cid-j7pv25f6>Put the tagged release back</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam unlink --all</code> </th> <td data-astro-cid-j7pv25f6>Undo every link at once</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam publish @user/addon TAG [ASSET_NAME]</code> </th> <td data-astro-cid-j7pv25f6>Publish an exact Release tag and optional asset</td> </tr><tr data-astro-cid-j7pv25f6> <th scope="row" data-astro-cid-j7pv25f6> <code data-astro-cid-j7pv25f6>gdam --version</code> </th> <td data-astro-cid-j7pv25f6>What is installed</td> </tr> </tbody> </table> </section> </details> <section class="package-close" data-astro-cid-j7pv25f6> <p class="tag" data-astro-cid-j7pv25f6>PUT THE PIECES TOGETHER</p> <h2 class="section-heading" data-astro-cid-j7pv25f6>
-One file in.
-<br data-astro-cid-j7pv25f6>
-The same addons out.
-</h2> <a class="cta" href="https://app.gdam.dev" data-astro-cid-j7pv25f6>
-Find your next addon ↗
-</a> <a class="source-link" href="https://github.com/aviorstudio/gdam" data-astro-cid-j7pv25f6>
-Read the CLI guide ↗
-</a> </section> </main> <footer class="bottom" data-astro-cid-j7pv25f6> <span data-astro-cid-j7pv25f6>gdam / by Avior Studio</span> <nav aria-label="Footer" data-astro-cid-j7pv25f6> <a href="https://github.com/aviorstudio/gdam" data-astro-cid-j7pv25f6>CLI</a> <a href="https://github.com/aviorstudio/gdam-actions" data-astro-cid-j7pv25f6>Actions</a> <a href="https://app.gdam.dev" data-astro-cid-j7pv25f6>Registry</a> </nav> </footer> </div> <script type="module" src="./install-copy.js"></script> </body></html>
+  </main>
+</body>
+</html>
