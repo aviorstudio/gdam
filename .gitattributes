@@ -1,2 +1,4 @@
 *.sh text eol=lf
 /README.md text eol=lf
+
+/vendor/cap-primitives/** -text
