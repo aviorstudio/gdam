@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 95f72f55bb7477d22d0470ca37439a4fe04e0c966db98dfc51f9ea90aa7f0836 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 66bcb69288a701a55b3257bb2cbd145d59e17d572f9f61c3dddbd96409749f42 -->
 
 # gdam
 
@@ -223,7 +223,7 @@ MIT.
 
 ## Contributor verification
 
-`mise.toml` pins contributor SDKs. The canonical generated task block in root `mise.toml` selects an immutable revision of the shared cookbook and binds it to `cookbook.toml`.
+`mise.toml` pins Akros and the contributor tools. `akros.toml` declares the repository checks and dependency update policy.
 
 ```sh
 mise run help
@@ -232,9 +232,9 @@ mise run build
 mise run test
 ```
 
-`mise run help` works offline before setup. `mise run setup` explicitly prepares the pinned SDKs, locked dependencies and declared fixtures. `mise run build` compiles the executable, packages the native archive and verifies its source and output identity. `mise run test` runs lint, deterministic native unit tests, security checks and the declared integration journeys against those verified artifacts. Run build again after changing source; tests do not install tools or build missing shipping artifacts.
+`mise run help` works offline before setup. `mise run setup` prepares the pinned tools and locked dependencies. `mise run build` compiles the executable, packages the native archive and verifies its source and output identity. `mise run test` runs lint, deterministic native unit tests, security checks and the declared integration journeys against those verified artifacts. Run build again after changing source; tests do not install tools or build missing shipping artifacts.
 
-Use `mise run fmt` to apply formatting, `mise run test:lint`, `mise run test:unit`, `mise run test:security` or `mise run test:integration` to select a group, and `mise run clean` to remove the declared generated outputs. Build and test evidence is recorded in `.artifacts/verification`.
+Use `mise run fmt` to apply formatting, `mise run test:lint`, `mise run test:unit`, `mise run test:security` or `mise run test:integration` to select a group, and `mise run clean` to remove the declared generated outputs. The verified executable and its source checksum are written to `.artifacts/build`.
 
 The verified executable is `.artifacts/build/gdam` (`gdam.exe` on Windows). CI retains Linux, macOS and Windows builds for both x86_64 and arm64. Published Linux binaries use musl, and Windows binaries include the C runtime. Release archives include checksums and source-workflow build provenance. Current native journeys verify transactional recovery, interrupted installs, concurrent locking, frozen resolution and offline addon installation.
 

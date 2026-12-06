@@ -1,0 +1,16 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Skip generated Cargo objects that may still be open on Windows"
+paths = ['''^\.artifacts[\\/]rust-target(?:[\\/]|$)''']
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Ignore four verified source digests in the vendored manifest"
+condition = "AND"
+paths = ['''^vendor[\\/]cap-primitives[\\/]SOURCE\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"src/(?:fs/(?:via_parent/)?access\.rs|(?:rustix|windows)/fs/access_unchecked\.rs)":\s*"[0-9a-f]{64}",?\s*$''']
