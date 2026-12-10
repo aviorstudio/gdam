@@ -4,7 +4,7 @@ use gdam::{
 use std::{path::PathBuf, time::Duration};
 fn usage() -> String {
     String::from(
-        "gdam - Godot addon manager (GitHub addons installer)\n\nUsage:\n  gdam --version\n  gdam init\n  gdam add @username/addon[@tag]\n  gdam update @username/addon@tag\n  gdam install [--frozen-lockfile] [--offline] [--cache-dir DIR]\n  gdam publish @username/addon TAG [ASSET_NAME]\n  gdam remove @username/addon\n  gdam link @username/addon [local_path]\n  gdam unlink @username/addon\n  gdam unlink --all\n\nMachine results: gdam --json COMMAND [arguments] emits one JSON document; progress uses stderr.\n\nEnvironment:\n  GDAM_API_KEY      Clerk publishing key for manual publishing.\n  GDAM_API_URL      Registry API base url (default https://api.gdam.dev).\n  GITHUB_TOKEN      Optional GitHub token to avoid rate limits.",
+        "gdam - Godot addon manager (GitHub Releases addon installer)\n\nUsage:\n  gdam --version\n  gdam init\n  gdam add owner/repo[@tag] [--mutable]\n  gdam update owner/repo@tag [--mutable]\n  gdam install [--frozen-lockfile] [--offline] [--cache-dir DIR]\n  gdam remove owner/repo\n  gdam link owner/repo [local_path]\n  gdam unlink owner/repo\n  gdam unlink --all\n\nOnly immutable GitHub releases are accepted unless an addon is marked `mutable = true` (gdam add --mutable).\n\nMachine results: gdam --json COMMAND [arguments] emits one JSON document; progress uses stderr.\n\nEnvironment:\n  GITHUB_TOKEN or GH_TOKEN  Optional GitHub token to avoid rate limits.",
     )
 }
 fn help() {
@@ -22,6 +22,7 @@ struct Args {
     positionals: Vec<String>,
     install: install::Options,
     all: bool,
+    mutable: bool,
     help: bool,
 }
 fn parse(command: &str, args: Vec<String>) -> Result<Args> {
@@ -34,7 +35,6 @@ fn parse(command: &str, args: Vec<String>) -> Result<Args> {
             continue;
         }
         if !flags || !arg.starts_with('-') || arg == "-" {
-            flags = false;
             out.positionals.push(arg);
             continue;
         }
@@ -61,6 +61,7 @@ fn parse(command: &str, args: Vec<String>) -> Result<Args> {
                 out.install.cache = PathBuf::from(v);
             }
             ("unlink", "all") => out.all = boolean(value)?,
+            ("add" | "update", "mutable") => out.mutable = boolean(value)?,
             (_, "help" | "h") => {
                 out.help = true;
                 return Ok(out);
@@ -135,7 +136,7 @@ fn run() -> Result<u8> {
     }
     gdam::require(
         [
-            "init", "add", "update", "remove", "rm", "link", "unlink", "install", "publish",
+            "init", "add", "update", "remove", "rm", "link", "unlink", "install",
         ]
         .contains(&command.as_str()),
         format!("unknown command: {command}"),
@@ -149,7 +150,6 @@ fn run() -> Result<u8> {
     let valid = match command.as_str() {
         "init" | "install" => p.is_empty(),
         "link" => [1, 2].contains(&p.len()),
-        "publish" => [2, 3].contains(&p.len()),
         "unlink" => {
             if parsed.all {
                 p.is_empty()
@@ -193,25 +193,20 @@ fn run() -> Result<u8> {
         _ => 30,
     };
     let network = Network::new(Duration::from_secs(seconds))?;
-    if command == "publish" {
-        commands::publish(&network, &p[0], &p[1], p.get(2).map(String::as_str))?;
-        if machine {
-            println!(
-                "{}",
-                serde_json::json!({"v":1,"ok":true,"result":{"command":"publish","addon":p[0],"tag":p[1],"published":true}})
-            );
-        }
-        return Ok(0);
-    }
     let result = Project::with_mutation(|project| {
         match command.as_str() {
-            "add" | "update" => commands::add(project, &network, &p[0])?,
+            "add" | "update" => commands::add(project, &network, &p[0], parsed.mutable)?,
             "remove" | "rm" => commands::remove(project, &network, &p[0])?,
             "link" => commands::link(project, &network, &p[0], p.get(1).map(String::as_str))?,
             "unlink" if parsed.all => commands::unlink_all(project, &network)?,
             "unlink" => commands::unlink(project, &network, &p[0])?,
             "install" => {
-                install::install(project, &network, &parsed.install, &project.manifest()?)?
+                let manifest = project.manifest()?;
+                install::install(project, &network, &parsed.install, &manifest)?;
+                if manifest.migrated && !parsed.install.frozen && !parsed.install.offline {
+                    project.save_manifest(&manifest)?;
+                    gdam::progress!("rewrote gdam.toml with owner/repo addon keys");
+                }
             }
             _ => unreachable!(),
         }
@@ -233,7 +228,7 @@ fn main() {
         Ok(code) => code,
         Err(error) => {
             let mut text = format!("{error:#}");
-            for key in ["GDAM_API_KEY", "GITHUB_TOKEN"] {
+            for key in ["GITHUB_TOKEN", "GH_TOKEN"] {
                 if let Ok(secret) = std::env::var(key)
                     && !secret.trim().is_empty()
                 {

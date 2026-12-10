@@ -26,11 +26,17 @@ pub struct Manifest {
     pub addons: BTreeMap<String, Addon>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub package: String,
+    /// True when a legacy `@owner/repo` key was read; mutating commands rewrite it.
+    #[serde(skip)]
+    pub migrated: bool,
 }
 #[derive(Clone, Default, Debug, Serialize)]
 pub struct Addon {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tag: String,
+    /// Accept a release whose GitHub `immutable` flag is not true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mutable: bool,
     #[serde(skip)]
     pub link: Option<Link>,
 }
@@ -72,9 +78,9 @@ impl<'de> Deserialize<'de> for Addon {
                 .ok_or_else(|| anyhow::anyhow!("addon must be an object"))?;
             for key in m.keys() {
                 match key.as_str() {
-                    "tag" => {}
+                    "tag" | "mutable" => {}
                     "version" => bail!(
-                        "legacy gdam.json version field is unsupported; run `gdam add @owner/addon@<exact-tag>` to create a new manifest"
+                        "legacy gdam.json version field is unsupported; run `gdam add owner/addon@<exact-tag>` to create a new manifest"
                     ),
                     "link" => bail!(
                         "gdam.json no longer supports link configuration (move it to {LINK_FILENAME})"
@@ -84,6 +90,11 @@ impl<'de> Deserialize<'de> for Addon {
             }
             Ok(Self {
                 tag: string(m.get("tag"))?,
+                mutable: match m.get("mutable") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(v)) => *v,
+                    _ => bail!("mutable must be boolean"),
+                },
                 link: None,
             })
         };
@@ -130,24 +141,38 @@ struct Raw {
     #[serde(deserialize_with = "nil_default")]
     package: String,
 }
+/// Rewrite legacy `@owner/repo` keys to `owner/repo`; two spellings of one addon are an error.
+fn normalize_keys<T>(map: BTreeMap<String, T>) -> Result<(BTreeMap<String, T>, bool)> {
+    let mut out = BTreeMap::new();
+    let mut changed = false;
+    for (key, value) in map {
+        let name = crate::spec::normalize_name(&key)?;
+        changed |= name != key;
+        ensure!(
+            out.insert(name.clone(), value).is_none(),
+            "addon {name} is listed twice (as owner/repo and @owner/repo)"
+        );
+    }
+    Ok((out, changed))
+}
 impl Manifest {
+    fn from_raw(raw: Raw) -> Result<Self> {
+        let (addons, migrated) = normalize_keys(raw.addons)?;
+        Ok(Self {
+            addons,
+            package: raw.package,
+            migrated,
+        })
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let raw: Option<Raw> = serde_json::from_slice(bytes)?;
-        let raw = raw.unwrap_or_default();
-        Ok(Self {
-            addons: raw.addons,
-            package: raw.package,
-        })
+        Self::from_raw(raw.unwrap_or_default())
     }
     /// Canonical source decoder. `parse` remains the explicit package/legacy-v1 JSON codec.
     pub fn parse_source(bytes: &[u8]) -> Result<Self> {
         let value =
             crate::source_toml::parse(std::str::from_utf8(bytes)?).map_err(anyhow::Error::msg)?;
-        let raw: Raw = serde_json::from_value(value)?;
-        Ok(Self {
-            addons: raw.addons,
-            package: raw.package,
-        })
+        Self::from_raw(serde_json::from_value(value)?)
     }
     pub fn source_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
         Ok(toml::to_string_pretty(value)?.into_bytes())
@@ -164,7 +189,7 @@ impl Manifest {
             )?)?)
             .map_err(anyhow::Error::msg)?;
             let lm: LinkManifest = serde_json::from_value(value)?;
-            for (name, link) in lm.addons {
+            for (name, link) in normalize_keys(lm.addons)?.0 {
                 if let Some(addon) = m.addons.get_mut(&name) {
                     addon.link = Some(link);
                 }
@@ -193,6 +218,14 @@ impl Manifest {
         }
         fsutil::atomic(path, &Self::source_bytes(self)?, 0o644)
     }
+    /// Addons the project accepts as non-immutable releases.
+    pub fn mutables(&self) -> std::collections::BTreeSet<String> {
+        self.addons
+            .iter()
+            .filter(|(_, a)| a.mutable)
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
     pub fn pins(&self) -> BTreeMap<String, String> {
         self.addons
             .iter()
@@ -214,32 +247,52 @@ mod source_tests {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join(FILENAME);
         let mut manifest =
-            Manifest::parse(br#"{"addons":{"@owner/addon":{"tag":"v1"}},"package":"addon"}"#)
+            Manifest::parse(br#"{"addons":{"owner/addon":{"tag":"v1"}},"package":"addon"}"#)
                 .unwrap();
-        manifest.addons.get_mut("@owner/addon").unwrap().link = Some(Link {
+        manifest.addons.get_mut("owner/addon").unwrap().link = Some(Link {
             enabled: false,
             path: "../fixture 回転".into(),
         });
         manifest.save(&source).unwrap();
         let loaded = Manifest::load(&source).unwrap();
         assert_eq!(loaded.package, "addon");
-        assert_eq!(loaded.addons["@owner/addon"].tag, "v1");
+        assert_eq!(loaded.addons["owner/addon"].tag, "v1");
         assert_eq!(
-            loaded.addons["@owner/addon"].link.as_ref().unwrap().path,
+            loaded.addons["owner/addon"].link.as_ref().unwrap().path,
             "../fixture 回転"
         );
-        assert!(!loaded.addons["@owner/addon"].link.as_ref().unwrap().enabled);
+        assert!(!loaded.addons["owner/addon"].link.as_ref().unwrap().enabled);
         assert!(!root.path().join("gdam.json").exists());
         assert!(Manifest::parse_source(br#"{"addons":{}}"#).is_err());
         assert!(
-            Manifest::parse_source(b"[addons.'@owner/addon']\ntag = 'v1'\nversion = 'v2'").is_err()
+            Manifest::parse_source(b"[addons.'owner/addon']\ntag = 'v1'\nversion = 'v2'").is_err()
         );
-        assert!(
-            Manifest::parse_source(b"[addons.'@owner/addon']\ntag = 'v1'\ntag = 'v2'").is_err()
-        );
+        assert!(Manifest::parse_source(b"[addons.'owner/addon']\ntag = 'v1'\ntag = 'v2'").is_err());
         // Legacy null defaults remain confined to the explicit v1 JSON/package codec.
         let legacy = Manifest::parse(br#"{"addons":null,"package":null}"#).unwrap();
         assert!(legacy.addons.is_empty());
         assert!(legacy.package.is_empty());
+    }
+    #[test]
+    fn legacy_at_keys_are_read_and_normalised_and_mutable_roundtrips() {
+        let m = Manifest::parse_source(
+            b"[addons.'@Owner/addon']\ntag = 'v1'\nmutable = true\n[addons.'other/x']\ntag = 'v2'\n",
+        )
+        .unwrap();
+        assert!(m.migrated);
+        assert_eq!(m.addons["owner/addon"].tag, "v1");
+        assert!(m.addons["owner/addon"].mutable && !m.addons["other/x"].mutable);
+        assert_eq!(
+            m.mutables().into_iter().collect::<Vec<_>>(),
+            ["owner/addon"]
+        );
+        let text = String::from_utf8(Manifest::source_bytes(&m).unwrap()).unwrap();
+        assert!(text.contains("[addons.\"owner/addon\"]") && !text.contains('@'));
+        assert!(text.contains("mutable = true"));
+        assert!(!Manifest::parse_source(text.as_bytes()).unwrap().migrated);
+        assert!(
+            Manifest::parse_source(b"[addons.'@a/b']\ntag='v1'\n[addons.'a/b']\ntag='v1'\n")
+                .is_err()
+        );
     }
 }

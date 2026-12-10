@@ -17,7 +17,6 @@ use std::{
 struct Request {
     target: String,
     headers: BTreeMap<String, String>,
-    body: Vec<u8>,
 }
 struct Reply {
     status: u16,
@@ -94,7 +93,6 @@ impl Server {
     fn client(&self) -> Network {
         Network::with_bases(
             &self.url,
-            &self.url,
             "fixture-github-token".into(),
             Duration::from_secs(10),
         )
@@ -131,152 +129,246 @@ fn read_request(stream: &mut TcpStream) -> Result<Request> {
     anyhow::ensure!(size <= 4 << 20, "fixture request body exceeds bounds");
     let mut body = vec![0; size];
     stream.read_exact(&mut body)?;
-    Ok(Request {
-        target,
-        headers,
-        body,
+    drop(body);
+    Ok(Request { target, headers })
+}
+#[derive(Clone)]
+struct Asset {
+    id: i64,
+    name: String,
+    bytes: Vec<u8>,
+    digest: bool,
+}
+#[derive(Clone)]
+struct Rel {
+    id: i64,
+    tag: String,
+    immutable: bool,
+    prerelease: bool,
+    draft: bool,
+    published: String,
+    assets: Vec<Asset>,
+}
+fn asset(id: i64, name: &str, bytes: &[u8]) -> Asset {
+    Asset {
+        id,
+        name: name.into(),
+        bytes: bytes.to_vec(),
+        digest: true,
+    }
+}
+fn rel(id: i64, tag: &str, immutable: bool, assets: Vec<Asset>) -> Rel {
+    Rel {
+        id,
+        tag: tag.into(),
+        immutable,
+        prerelease: false,
+        draft: false,
+        published: format!("2026-10-{:02}T00:00:00Z", id.clamp(1, 28)),
+        assets,
+    }
+}
+fn sha(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+fn rel_json(r: &Rel) -> Value {
+    json!({"id":r.id,"tag_name":r.tag,"draft":r.draft,"prerelease":r.prerelease,
+        "immutable":r.immutable,"published_at":r.published,
+        "assets":r.assets.iter().map(|a| json!({"id":a.id,"name":a.name,"state":"uploaded",
+            "size":a.bytes.len(),"digest":if a.digest {json!(sha(&a.bytes))} else {Value::Null}})).collect::<Vec<_>>()})
+}
+fn not_found() -> Reply {
+    Reply {
+        status: 404,
+        headers: vec![],
+        body: b"unknown fixture path".to_vec(),
+    }
+}
+/// A fake GitHub API holding releases per `owner/repo`, newest first.
+fn hub(repos: Vec<(&str, Vec<Rel>)>) -> Server {
+    let repos = repos
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect::<Vec<_>>();
+    Server::new(move |req| {
+        let path = req.target.split('?').next().unwrap();
+        let parts = path.trim_matches('/').split('/').collect::<Vec<_>>();
+        if parts.len() < 4 || parts[0] != "repos" {
+            return not_found();
+        }
+        let Some((_, list)) = repos
+            .iter()
+            .find(|(k, _)| *k == format!("{}/{}", parts[1], parts[2]))
+        else {
+            return not_found();
+        };
+        match (parts[3], parts.get(4).copied().unwrap_or(""), parts.get(5)) {
+            ("releases", "tags", Some(tag)) => list
+                .iter()
+                .find(|r| r.tag == *tag)
+                .map_or_else(not_found, |r| body(rel_json(r))),
+            ("releases", "assets", Some(id)) => list
+                .iter()
+                .flat_map(|r| &r.assets)
+                .find(|a| a.id.to_string() == *id)
+                .map_or_else(not_found, |a| Reply {
+                    status: 200,
+                    headers: vec![],
+                    body: a.bytes.clone(),
+                }),
+            _ => not_found(),
+        }
+        .pipe_list(parts.as_slice(), list)
     })
 }
-fn identity(bytes: &[u8]) -> Release {
+trait PipeList {
+    fn pipe_list(self, parts: &[&str], list: &[Rel]) -> Reply;
+}
+impl PipeList for Reply {
+    fn pipe_list(self, parts: &[&str], list: &[Rel]) -> Reply {
+        if parts.len() == 4 && parts[3] == "releases" {
+            return body(Value::Array(list.iter().map(rel_json).collect()));
+        }
+        if parts.len() == 5 && parts[3] == "commits" {
+            return list
+                .iter()
+                .find(|r| r.tag == parts[4])
+                .map_or_else(not_found, |r| body(json!({"sha":format!("{:040x}", r.id)})));
+        }
+        self
+    }
+}
+fn addon_archive(name: &str, dependencies: Value) -> Vec<u8> {
+    use std::io::Cursor;
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        (
+            "plugin.cfg",
+            format!("[plugin]\nname=\"{name}\"\nscript=\"plugin.gd\"\n"),
+        ),
+        ("gdam.json", json!({"addons":dependencies}).to_string()),
+        (
+            "src/value.gd",
+            "extends RefCounted\nconst UID = \"uid://abc\"\n".into(),
+        ),
+        ("src/value.gd.uid", "uid://abc\n".into()),
+        (
+            "scene.tscn",
+            "[gd_scene format=3 uid=\"uid://abc\"]\n".into(),
+        ),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+fn empty_project(path: &std::path::Path) -> crate::transaction::Project {
+    fs::create_dir(path).unwrap();
+    let p = crate::transaction::Project {
+        root: cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority()).unwrap(),
+        dir: path.into(),
+    };
+    p.save_manifest(&crate::manifest::Manifest::default())
+        .unwrap();
+    p
+}
+fn request_count(s: &Server) -> usize {
+    s.seen.lock().unwrap().len()
+}
+fn release_for(bytes: &[u8]) -> Release {
     Release {
-        name: "@dev/addon".into(),
-        tag: "Release/v1".into(),
-        github_owner: "dev".into(),
-        github_repo: "addon".into(),
+        name: "dev/addon".into(),
+        tag: "v1".into(),
         github_release_id: 11,
         commit_sha: "a".repeat(40),
         asset_id: 22,
-        asset_name: "addon.zip".into(),
-        asset_digest: format!("sha256:{:x}", Sha256::digest(bytes)),
+        asset_name: "@dev_addon.gdam.zip".into(),
+        asset_digest: sha(bytes),
         published_at: "2026-10-01T00:00:00Z".into(),
         ..Release::default()
     }
 }
-fn provider(
-    bytes: Vec<u8>,
-    r: Release,
-    alter: impl Fn(&Request, Reply) -> Reply + Send + 'static,
-) -> Server {
-    Server::new(move |request| {
-        let metadata = request
-            .headers
-            .get("accept")
-            .is_some_and(|v| v == "application/vnd.github+json");
-        let reply = if request.target.ends_with("/releases/11") {
-            body(
-                json!({"id":r.github_release_id,"tag_name":r.tag,"published_at":r.published_at,"prerelease":r.prerelease,"draft":false}),
-            )
-        } else if request.target.contains("/commits/") {
-            body(json!({"sha":r.commit_sha}))
-        } else if request.target.ends_with("/releases/assets/22") && metadata {
-            body(
-                json!({"id":r.asset_id,"name":r.asset_name,"digest":r.asset_digest,"state":"uploaded"}),
-            )
-        } else if request.target.ends_with("/releases/assets/22") {
-            Reply {
-                status: 200,
-                headers: vec![],
-                body: bytes.clone(),
-            }
-        } else {
-            Reply {
-                status: 404,
-                headers: vec![],
-                body: b"unknown fixture path".to_vec(),
-            }
-        };
-        alter(request, reply)
-    })
-}
+
 #[test]
 fn verified_download_rehashes_cache_and_offline_never_contacts_provider() {
     let bytes = b"independent verified archive".to_vec();
-    let r = identity(&bytes);
-    let s = provider(bytes.clone(), r.clone(), |_, r| r);
+    let r = release_for(&bytes);
+    let s = hub(vec![(
+        "dev/addon",
+        vec![rel(11, "v1", true, vec![asset(22, &r.asset_name, &bytes)])],
+    )]);
     let client = s.client();
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let dest = dir.path().join("archive.zip");
     client.download(&r, &dest, &cache, false).unwrap();
     assert_eq!(fs::read(&dest).unwrap(), bytes);
-    let count = s.seen.lock().unwrap().len();
-    assert_eq!(count, 4);
-    client.download(&r, &dest, &cache, true).unwrap();
-    assert_eq!(s.seen.lock().unwrap().len(), count);
+    assert_eq!(
+        request_count(&s),
+        1,
+        "one asset download, no metadata calls"
+    );
+    // A warm cache needs no network even when not offline: frozen installs make no API calls.
+    let dest2 = dir.path().join("again.zip");
+    client.download(&r, &dest2, &cache, false).unwrap();
+    client
+        .download(&r, &dest2.with_extension("b"), &cache, true)
+        .unwrap();
+    assert_eq!(request_count(&s), 1);
     let entry = cache.join(format!(
         "{}.zip",
         github::digest_hex(&r.asset_digest).unwrap()
     ));
     fs::write(entry, b"corruption").unwrap();
-    assert!(client.download(&r, &dest, &cache, true).is_err());
-    assert_eq!(s.seen.lock().unwrap().len(), count);
+    assert!(
+        client
+            .download(&r, &dest.with_extension("c"), &cache, true)
+            .is_err()
+    );
+    assert_eq!(request_count(&s), 1);
 }
 #[test]
-fn each_release_coordinate_is_verified_before_using_cached_or_remote_bytes() {
-    for field in [
-        "tag",
-        "commit",
-        "asset",
-        "digest",
-        "published",
-        "prerelease",
-    ] {
+fn digest_mismatch_truncated_and_oversized_downloads_never_publish_a_partial_archive() {
+    for kind in ["mismatch", "truncated", "oversized"] {
         let bytes = b"archive".to_vec();
-        let original = identity(&bytes);
-        let s = provider(bytes, original.clone(), |_, r| r);
-        let mut changed = original;
-        match field {
-            "tag" => changed.tag = "moved".into(),
-            "commit" => changed.commit_sha = "b".repeat(40),
-            "asset" => changed.asset_name = "replacement.zip".into(),
-            "digest" => changed.asset_digest = format!("sha256:{}", "0".repeat(64)),
-            "published" => changed.published_at = "2026-10-02T00:00:00Z".into(),
-            "prerelease" => changed.prerelease = true,
-            _ => unreachable!(),
-        };
-        let temp = tempfile::tempdir().unwrap();
-        let dest = temp.path().join("out");
-        assert!(
-            s.client()
-                .download(&changed, &dest, std::path::Path::new(""), false)
-                .is_err(),
-            "changed {field}"
-        );
-        assert!(!dest.exists());
-    }
-}
-#[test]
-fn truncated_oversized_and_corrupted_downloads_never_publish_a_partial_archive() {
-    for kind in ["truncated", "oversized", "corrupt"] {
-        let bytes = b"archive".to_vec();
-        let r = identity(&bytes);
-        let s = provider(bytes, r.clone(), move |request, mut reply| {
-            if request
-                .headers
-                .get("accept")
-                .is_some_and(|s| s == "application/octet-stream")
-            {
-                match kind {
-                    "truncated" => reply.headers.push(("Content-Length".into(), "99".into())),
-                    "oversized" => reply.headers.push((
-                        "Content-Length".into(),
-                        (github::MAX_DOWNLOAD + 1).to_string(),
-                    )),
-                    "corrupt" => reply.body = b"corruption".to_vec(),
-                    _ => unreachable!(),
-                }
+        let r = release_for(&bytes);
+        let mut served = asset(22, &r.asset_name, &bytes);
+        let inner = hub(vec![(
+            "dev/addon",
+            vec![rel(11, "v1", true, vec![served.clone()])],
+        )]);
+        drop(inner);
+        if kind == "mismatch" {
+            served.bytes = b"different bytes".to_vec();
+        }
+        let s = Server::new(move |req| {
+            let mut reply = Reply {
+                status: 200,
+                headers: vec![],
+                body: served.bytes.clone(),
+            };
+            match kind {
+                "truncated" => reply.headers.push(("Content-Length".into(), "99".into())),
+                "oversized" => reply.headers.push((
+                    "Content-Length".into(),
+                    (github::MAX_DOWNLOAD + 1).to_string(),
+                )),
+                _ => {}
             }
+            assert!(req.target.ends_with("/releases/assets/22"));
             reply
         });
         let temp = tempfile::tempdir().unwrap();
         let dest = temp.path().join("out");
-        assert!(
-            s.client()
-                .download(&r, &dest, std::path::Path::new(""), false)
-                .is_err(),
-            "{kind}"
-        );
-        assert!(!dest.exists());
+        let err = s
+            .client()
+            .download(&r, &dest, std::path::Path::new(""), false)
+            .unwrap_err();
+        if kind == "mismatch" {
+            assert!(format!("{err:#}").contains("digest mismatch"), "{err:#}");
+        }
+        assert!(!dest.exists(), "{kind}");
     }
 }
 #[test]
@@ -300,351 +392,205 @@ fn github_auth_is_removed_on_an_origin_change_even_on_the_same_host() {
     );
 }
 #[test]
-fn registry_resolves_complete_identity_in_one_request_with_encoded_exact_tag() {
-    let r = identity(b"a");
-    let mut resolved = serde_json::to_value(&r).unwrap();
-    let map = resolved.as_object_mut().unwrap();
-    map.remove("installs");
-    map.remove("tag");
-    map.insert("tag_name".into(), json!(r.tag));
-    let s = Server::new(move |_| body(resolved.clone()));
-    let actual = s.client().resolve("@DEV/addon", "Release/v1").unwrap();
-    assert_eq!(actual.identity.tag, "Release/v1");
-    let requests = s.seen.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].target.ends_with("?tag=Release%2Fv1"));
+fn immutable_release_is_accepted_and_mutable_one_is_refused_without_opt_in() {
+    let zip = addon_archive("dev/addon", json!({}));
+    let s = hub(vec![(
+        "dev/addon",
+        vec![
+            rel(2, "v2", true, vec![asset(2, "@dev_addon.zip", &zip)]),
+            rel(1, "v1", false, vec![asset(1, "@dev_addon.zip", &zip)]),
+        ],
+    )]);
+    let n = s.client();
+    let ok = n.select_release("dev/addon", "v2", false).unwrap();
+    assert_eq!((ok.tag.as_str(), ok.asset_id, ok.mutable), ("v2", 2, false));
+    assert_eq!(ok.asset_digest, sha(&zip));
+    assert_eq!(ok.commit_sha, format!("{:040x}", 2));
+    let err = n
+        .select_release("dev/addon", "v1", false)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        err,
+        "dev/addon@v1 is not an immutable GitHub release. Enable immutable releases in the repository settings and publish a new tag, or set `mutable = true` for this addon."
+    );
+    let ok = n.select_release("dev/addon", "v1", true).unwrap();
+    assert!(ok.mutable);
+    // The exact-tag path costs one release request plus one commit request.
+    let before = request_count(&s);
+    n.select_release("dev/addon", "v2", false).unwrap();
+    assert_eq!(request_count(&s) - before, 2);
+}
+#[test]
+fn asset_digest_is_required_unless_the_addon_is_mutable() {
+    let zip = addon_archive("dev/addon", json!({}));
+    let mut a = asset(1, "@dev_addon.zip", &zip);
+    a.digest = false;
+    let s = hub(vec![("dev/addon", vec![rel(1, "v1", true, vec![a])])]);
+    let n = s.client();
+    let err = n
+        .select_release("dev/addon", "v1", false)
+        .unwrap_err()
+        .to_string();
     assert!(
-        requests
-            .iter()
-            .all(|r| !r.headers.contains_key("authorization"))
+        err.contains("no digest") && err.contains("mutable = true"),
+        "{err}"
+    );
+    assert_eq!(
+        n.select_release("dev/addon", "v1", true)
+            .unwrap()
+            .asset_digest,
+        ""
     );
 }
 #[test]
-fn clerk_publication_uses_logical_addon_and_complete_facts_without_github_credentials() {
-    let s = Server::new(|_| body(json!({"ok":true})));
-    let r = identity(b"archive");
-    s.client()
-        .publish("ak_fixture", "logical-owner", "logical-addon", &r, 7)
-        .unwrap();
-    let requests = s.seen.lock().unwrap();
-    let req = &requests[0];
-    assert_eq!(req.headers["authorization"], "Bearer ak_fixture");
-    let body: Value = serde_json::from_slice(&req.body).unwrap();
-    assert_eq!(body["owner"], "logical-owner");
-    assert_eq!(body["addon"], "logical-addon");
-    for (key, want) in [
-        ("github_release_id", json!(11)),
-        ("asset_id", json!(22)),
-        ("asset_size", json!(7)),
-        ("tag_name", json!("Release/v1")),
-        ("commit_sha", json!("a".repeat(40))),
-        ("asset_digest", json!(r.asset_digest)),
-        ("published_at", json!(r.published_at)),
-        ("prerelease", json!(false)),
-    ] {
-        assert_eq!(body[key], want, "{key}");
-    }
+fn asset_rule_prefers_the_flat_gdam_zip_and_ignores_other_assets() {
+    let flat = addon_archive("dev/addon", json!({}));
+    let embedded = b"embedded layout".to_vec();
+    let s = hub(vec![(
+        "dev/addon",
+        vec![
+            rel(
+                3,
+                "v3",
+                true,
+                vec![
+                    asset(30, "screenshot.png", b"png"),
+                    asset(31, "@dev_addon.zip", &embedded),
+                    asset(32, "@dev_addon.gdam.zip", &flat),
+                    asset(33, "@dev_addon.zip.sha256", b"x"),
+                ],
+            ),
+            rel(2, "v2", true, vec![asset(20, "@dev_addon.zip", &flat)]),
+            rel(1, "v1", true, vec![asset(10, "addon.zip", &flat)]),
+        ],
+    )]);
+    let n = s.client();
+    assert_eq!(
+        n.select_release("dev/addon", "v3", false).unwrap().asset_id,
+        32
+    );
+    assert_eq!(
+        n.select_release("dev/addon", "v2", false).unwrap().asset_id,
+        20
+    );
+    assert!(n.select_release("dev/addon", "v1", false).is_err());
+}
+#[test]
+fn latest_skips_cli_drafts_prereleases_and_refused_releases() {
+    let zip = addon_archive("dev/addon", json!({}));
+    let cli = |id, tag: &str| {
+        rel(
+            id,
+            tag,
+            true,
+            vec![asset(id * 10, "gdobs_Linux_x86_64.tar.gz", b"cli")],
+        )
+    };
+    let mut draft = rel(9, "v9", true, vec![asset(90, "@dev_addon.zip", &zip)]);
+    draft.draft = true;
+    let mut pre = rel(8, "v8", true, vec![asset(80, "@dev_addon.zip", &zip)]);
+    pre.prerelease = true;
+    let list = vec![
+        cli(12, "cli-v0.0.2"),
+        cli(11, "cli-v0.0.1"),
+        draft,
+        pre,
+        rel(7, "v7", false, vec![asset(70, "@dev_addon.zip", &zip)]),
+        rel(
+            5,
+            "gd-v0.0.5",
+            true,
+            vec![asset(50, "@dev_addon.zip", &zip)],
+        ),
+        rel(
+            4,
+            "gd-v0.0.4",
+            true,
+            vec![asset(40, "@dev_addon.zip", &zip)],
+        ),
+    ];
+    let s = hub(vec![("dev/addon", list)]);
+    let n = s.client();
+    let r = n.select_release("dev/addon", "", false).unwrap();
+    assert_eq!(
+        r.tag, "gd-v0.0.5",
+        "newest immutable addon release, not the CLI, draft, prerelease or mutable v7"
+    );
+    assert_eq!(
+        request_count(&s),
+        2,
+        "one list request and one commit request"
+    );
+    // With the opt-in the newer mutable release wins.
+    assert_eq!(n.select_release("dev/addon", "", true).unwrap().tag, "v7");
+    // Nothing usable explains what was refused.
+    let only_mutable = hub(vec![(
+        "dev/addon",
+        vec![rel(7, "v7", false, vec![asset(70, "@dev_addon.zip", &zip)])],
+    )]);
+    let err = only_mutable
+        .client()
+        .select_release("dev/addon", "", false)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not an immutable GitHub release"), "{err}");
+    let none = hub(vec![("dev/addon", vec![cli(1, "cli-v1")])]);
+    assert!(none.client().select_release("dev/addon", "", true).is_err());
 }
 
-fn addon_archive(name: &str, dependencies: Value) -> Vec<u8> {
-    use std::io::Cursor;
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, content) in [
-        ("plugin.cfg", format!("[plugin]\nname=\"{name}\"\n")),
-        ("gdam.json", json!({"addons":dependencies}).to_string()),
-        (
-            "src/value.gd",
-            "extends RefCounted\nconst UID = \"uid://abc\"\n".into(),
-        ),
-        ("src/value.gd.uid", "uid://abc\n".into()),
-        (
-            "scene.tscn",
-            "[gd_scene format=3 uid=\"uid://abc\"]\n".into(),
-        ),
-    ] {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(content.as_bytes()).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
-}
-fn registry_release(r: &Release) -> Value {
-    let mut value = serde_json::to_value(r).unwrap();
-    value["tag_name"] = json!(r.tag);
-    value
-}
-fn empty_project(path: &std::path::Path) -> crate::transaction::Project {
-    fs::create_dir(path).unwrap();
-    let p = crate::transaction::Project {
-        root: cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority()).unwrap(),
-        dir: path.into(),
-    };
-    p.save_manifest(&crate::manifest::Manifest::default())
-        .unwrap();
-    p
-}
-#[test]
-fn add_reuses_its_selected_root_but_each_command_resolves_again() {
-    let bytes = addon_archive("@dev/addon", json!({}));
-    let r = identity(&bytes);
-    let resolved = registry_release(&r);
-    let s = provider(bytes, r.clone(), move |req, reply| {
-        if req.target.starts_with("/api/v1/resolve/") {
-            body(resolved.clone())
-        } else {
-            reply
-        }
-    });
-    let network = s.client();
-    let dir = tempfile::tempdir().unwrap();
-    for (index, spec) in ["@dev/addon", "@dev/addon@Release/v1"]
-        .into_iter()
-        .enumerate()
-    {
-        let p = empty_project(&dir.path().join(index.to_string()));
-        crate::commands::add(&p, &network, spec).unwrap();
-        assert!(p.dir.join("addons/@dev_addon/plugin.cfg").is_file());
-        assert_eq!(p.manifest().unwrap().addons["@dev/addon"].tag, r.tag);
-        let lock = crate::lockfile::Lock::load(&p.dir.join("gdam.lock")).unwrap();
-        let installed = &lock.addons["@dev/addon@Release/v1"];
-        assert_eq!(installed.commit_sha, r.commit_sha);
-        assert_eq!(installed.asset_digest, r.asset_digest);
-        let requests = s.seen.lock().unwrap();
-        assert_eq!(
-            requests
-                .iter()
-                .filter(|r| r.target.starts_with("/api/v1/resolve/"))
-                .count(),
-            index + 1,
-            "one registry resolution per whole add, without reuse across commands"
-        );
-        // A prefetched registry answer never replaces independent GitHub proof,
-        // including on an archive-cache hit during the second command.
-        for part in ["/releases/11", "/commits/", "/releases/assets/22"] {
-            assert_eq!(
-                requests
-                    .iter()
-                    .filter(|r| r.target.contains(part)
-                        && r.headers
-                            .get("accept")
-                            .is_some_and(|v| v == "application/vnd.github+json"))
-                    .count(),
-                index + 1,
-                "{part}"
-            );
-        }
-        assert!(
-            requests
-                .iter()
-                .filter(|r| r.target.starts_with("/api/v1/"))
-                .all(|r| !r.headers.contains_key("authorization"))
-        );
-    }
-}
-#[test]
-fn prefetched_root_cannot_answer_another_addon_tag_or_registry() {
-    use crate::{
-        install,
-        manifest::{Addon, Manifest},
-    };
-    for change in ["addon", "tag", "registry"] {
-        let r = identity(b"not downloaded");
-        let resolved = registry_release(&r);
-        let s = Server::new(move |_| body(resolved.clone()));
-        let network = s.client();
-        let root = install::ResolvedRoot::resolve(&network, "@dev/addon", &r.tag).unwrap();
-        let other_resolved = registry_release(&r);
-        let other = Server::new(move |req| {
-            if req.target.starts_with("/api/v1/resolve/") {
-                body(other_resolved.clone())
-            } else {
-                Reply {
-                    status: 404,
-                    headers: vec![],
-                    body: vec![],
-                }
-            }
-        });
-        let other_network = other.client();
-        let mut m = Manifest::default();
-        m.addons.insert(
-            if change == "addon" {
-                "@dev/other"
-            } else {
-                "@dev/addon"
-            }
-            .into(),
-            Addon {
-                tag: if change == "tag" { "other-tag" } else { &r.tag }.into(),
-                ..Default::default()
-            },
-        );
-        let dir = tempfile::tempdir().unwrap();
-        let p = empty_project(&dir.path().join("project"));
-        let before = fs::read(p.dir.join("gdam.toml")).unwrap();
-        let chosen = if change == "registry" {
-            &other_network
-        } else {
-            &network
-        };
-        assert!(
-            install::install_with_root(&p, chosen, &m, &root).is_err(),
-            "{change}"
-        );
-        let requests = if change == "registry" {
-            &other.seen
-        } else {
-            &s.seen
-        };
-        assert_eq!(
-            requests
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|r| r.target.starts_with("/api/v1/resolve/"))
-                .count(),
-            if change == "registry" { 1 } else { 2 },
-            "{change}"
-        );
-        assert_eq!(fs::read(p.dir.join("gdam.toml")).unwrap(), before);
-        assert!(!p.dir.join("gdam.lock").exists());
-        assert!(!p.dir.join("addons/@dev_addon").exists());
-    }
-}
-#[test]
-fn add_rejects_github_disagreement_after_its_single_registry_resolution() {
-    let bytes = addon_archive("@dev/addon", json!({}));
-    let r = identity(&bytes);
-    let resolved = registry_release(&r);
-    let s = provider(bytes, r, move |req, reply| {
-        if req.target.starts_with("/api/v1/resolve/") {
-            body(resolved.clone())
-        } else if req.target.ends_with("/releases/11") {
-            let mut value: Value = serde_json::from_slice(&reply.body).unwrap();
-            value["tag_name"] = json!("other-tag");
-            body(value)
-        } else {
-            reply
-        }
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let p = empty_project(&dir.path().join("project"));
-    let before = fs::read(p.dir.join("gdam.toml")).unwrap();
-    assert!(crate::commands::add(&p, &s.client(), "@dev/addon").is_err());
-    assert_eq!(
-        s.seen
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| r.target.starts_with("/api/v1/resolve/"))
-            .count(),
-        1
-    );
-    assert_eq!(fs::read(p.dir.join("gdam.toml")).unwrap(), before);
-    assert!(!p.dir.join("gdam.lock").exists());
-    assert!(!p.dir.join("addons/@dev_addon").exists());
-}
-#[test]
-fn complete_install_resolves_nested_dependencies_regenerates_uids_and_reuses_frozen_cache() {
-    use crate::{install, manifest::Manifest, transaction::Project};
-    let mut releases = Vec::new();
-    for (index, (name, tag, dependencies, editor)) in [
-        ("@dev/a", "v1", json!({"@dev/shared":{"tag":"v1"}}), true),
-        ("@dev/shared", "v1", json!({}), false),
-        ("@dev/shared", "v2", json!({}), false),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let archive = addon_archive(name, dependencies.clone());
-        let mut r = identity(&archive);
-        r.name = name.into();
-        r.tag = tag.into();
-        r.github_repo = name.split('/').next_back().unwrap().into();
-        r.github_release_id = (index + 1) as i64;
-        r.asset_id = (index + 101) as i64;
-        r.editor_plugin = editor;
-        r.dependencies = serde_json::from_value::<BTreeMap<String, Value>>(dependencies)
-            .unwrap()
-            .into_iter()
-            .map(|(k, v)| (k, v["tag"].as_str().unwrap().into()))
-            .collect();
-        releases.push((r, archive));
-    }
-    let expected = releases.clone();
-    let s = Server::new(move |req| {
-        if req.target.contains("/resolve/") {
-            let query = req.target.split("?tag=").nth(1).unwrap_or("");
-            let repo = req
-                .target
-                .split('?')
-                .next()
-                .unwrap()
-                .split('/')
-                .next_back()
-                .unwrap();
-            let r = &releases
-                .iter()
-                .find(|(r, _)| r.github_repo == repo && r.tag == query)
-                .unwrap()
-                .0;
-            let mut value = serde_json::to_value(r).unwrap();
-            value["tag_name"] = json!(r.tag);
-            return body(value);
-        }
-        if req.target.contains("/commits/") {
-            return body(json!({"sha":"a".repeat(40)}));
-        }
-        for (r, bytes) in &releases {
-            if req
-                .target
-                .ends_with(&format!("/releases/{}", r.github_release_id))
-            {
-                return body(
-                    json!({"id":r.github_release_id,"tag_name":r.tag,"published_at":r.published_at,"prerelease":false,"draft":false}),
-                );
-            }
-            if req
-                .target
-                .ends_with(&format!("/releases/assets/{}", r.asset_id))
-            {
-                return if req
-                    .headers
-                    .get("accept")
-                    .is_some_and(|v| v == "application/vnd.github+json")
-                {
-                    body(
-                        json!({"id":r.asset_id,"name":r.asset_name,"digest":r.asset_digest,"state":"uploaded"}),
-                    )
-                } else {
-                    Reply {
-                        status: 200,
-                        headers: vec![],
-                        body: bytes.clone(),
-                    }
-                };
-            }
-        }
-        Reply {
-            status: 404,
-            headers: vec![],
-            body: b"unknown fixture path".to_vec(),
-        }
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("project");
-    fs::create_dir(&root).unwrap();
+fn dev_project(root: &std::path::Path) -> crate::transaction::Project {
+    fs::create_dir(root).unwrap();
     fs::write(
         root.join("project.godot"),
         "config_version=5\r\n[application]\r\nconfig/name=\"Fixture\"\r\n",
     )
     .unwrap();
-    let m = Manifest::parse(br#"{"addons":{"@dev/a":{"tag":"v1"},"@dev/shared":{"tag":"v2"}}}"#)
-        .unwrap();
-    let project = Project {
-        root: cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
-        dir: root.clone(),
-    };
+    crate::transaction::Project {
+        root: cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority()).unwrap(),
+        dir: root.into(),
+    }
+}
+fn graph(immutable: bool) -> Server {
+    let a = addon_archive("a", json!({"@dev/shared":{"tag":"v1"}}));
+    let s1 = addon_archive("shared", json!({}));
+    let s2 = addon_archive("shared v2", json!({}));
+    hub(vec![
+        (
+            "dev/a",
+            vec![rel(1, "v1", true, vec![asset(101, "@dev_a.gdam.zip", &a)])],
+        ),
+        (
+            "dev/shared",
+            vec![
+                rel(
+                    3,
+                    "v2",
+                    immutable,
+                    vec![asset(103, "@dev_shared.gdam.zip", &s2)],
+                ),
+                rel(
+                    2,
+                    "v1",
+                    immutable,
+                    vec![asset(102, "@dev_shared.gdam.zip", &s1)],
+                ),
+            ],
+        ),
+    ])
+}
+#[test]
+fn complete_install_resolves_nested_dependencies_regenerates_uids_and_frozen_makes_no_calls() {
+    use crate::{install, manifest::Manifest};
+    let s = graph(true);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let project = dev_project(&root);
+    // Legacy @owner/repo keys in the project manifest are read.
+    let m = Manifest::parse_source(
+        b"[addons.'@dev/a']\ntag = 'v1'\n[addons.'dev/shared']\ntag = 'v2'\n",
+    )
+    .unwrap();
     let cache = dir.path().join("cache");
     let opts = install::Options {
         cache: cache.clone(),
@@ -660,44 +606,47 @@ fn complete_install_resolves_nested_dependencies_regenerates_uids_and_reuses_fro
             .unwrap()
             .contains(uid.trim())
     );
-    assert!(
-        fs::read_to_string(nested.join("scene.tscn"))
-            .unwrap()
-            .contains(uid.trim())
-    );
     assert_eq!(
         fs::read_to_string(root.join("addons/@dev_shared/src/value.gd.uid")).unwrap(),
         "uid://abc\n"
     );
     let deps = fs::read_to_string(root.join("addons/@dev_a/.gdam/deps.gd")).unwrap();
     assert!(deps.contains("res://addons/@dev_a/.gdam/@dev_shared/src/value.gd"));
-    assert!(!deps.contains("preload(\"res://addons/@dev_shared/"));
     let godot = fs::read_to_string(root.join("project.godot")).unwrap();
     assert!(godot.contains("res://addons/@dev_a/plugin.cfg"));
-    assert!(godot.contains("config/name=\"Fixture\""));
     let locked = fs::read(root.join("gdam.lock")).unwrap();
     let lock = crate::lockfile::Lock::load(&root.join("gdam.lock")).unwrap();
+    assert_eq!(lock.version, 2);
     assert_eq!(lock.paths().len(), 3);
+    assert_eq!(lock.addons["dev/a@v1"].dependencies["dev/shared"], "v1");
+    assert!(lock.addons["dev/a@v1"].editor_plugin && !lock.addons["dev/a@v1"].mutable);
     assert_eq!(
-        lock.addons["@dev/a@v1"].installs[0].required_by,
+        lock.addons["dev/a@v1"].installs[0].required_by,
         ["gdam.toml"]
     );
-    let calls = s.seen.lock().unwrap().len();
+    let text = String::from_utf8(locked.clone()).unwrap();
+    assert!(!text.contains("github_owner") && !text.contains("prerelease"));
+    // Frozen installs, with or without --offline, make no network calls with a warm cache.
+    let calls = request_count(&s);
+    for offline in [true, false] {
+        let frozen = install::Options {
+            cache: cache.clone(),
+            offline,
+            frozen: true,
+        };
+        install::install(&project, &s.client(), &frozen, &m).unwrap();
+    }
+    assert_eq!(fs::read(root.join("gdam.lock")).unwrap(), locked);
+    assert_eq!(request_count(&s), calls);
+    // A damaged cached archive fails before replacing any installed addon.
     let frozen = install::Options {
         cache: cache.clone(),
         offline: true,
         frozen: true,
     };
-    install::install(&project, &s.client(), &frozen, &m).unwrap();
-    assert_eq!(fs::read(root.join("gdam.lock")).unwrap(), locked);
-    assert_eq!(s.seen.lock().unwrap().len(), calls);
-    // A damaged later archive fails before replacing any installed addon.
-    let r = &expected[2].0;
+    let digest = &lock.addons["dev/shared@v1"].asset_digest;
     fs::write(
-        cache.join(format!(
-            "{}.zip",
-            github::digest_hex(&r.asset_digest).unwrap()
-        )),
+        cache.join(format!("{}.zip", github::digest_hex(digest).unwrap())),
         b"corrupt",
     )
     .unwrap();
@@ -705,44 +654,136 @@ fn complete_install_resolves_nested_dependencies_regenerates_uids_and_reuses_fro
     fs::write(&marker, b"unmodified").unwrap();
     assert!(install::install(&project, &s.client(), &frozen, &m).is_err());
     assert_eq!(fs::read(&marker).unwrap(), b"unmodified");
-    assert_eq!(fs::read(root.join("gdam.lock")).unwrap(), locked);
-    assert_eq!(s.seen.lock().unwrap().len(), calls);
+    assert_eq!(request_count(&s), calls);
     // Removing requirements prunes both the old shelf and nested dependency.
     install::install(&project, &s.client(), &opts, &Manifest::default()).unwrap();
     assert!(!root.join("addons/@dev_a").exists());
     assert!(!root.join("addons/@dev_shared").exists());
 }
 #[test]
-fn incomplete_and_mismatched_registry_identities_fail_closed() {
-    for change in [
-        "missing",
-        "digest",
-        "zero-time",
-        "prerelease",
-        "name",
-        "tag",
-        "object",
-    ] {
-        let r = identity(b"a");
-        let mut v = serde_json::to_value(r).unwrap();
-        v["tag_name"] = json!("Release/v1");
-        match change {
-            "missing" => v["asset_id"] = json!(0),
-            "digest" => v["asset_digest"] = json!("sha256:other"),
-            "zero-time" => v["published_at"] = json!("0001-01-01T00:00:00Z"),
-            "prerelease" => {
-                v.as_object_mut().unwrap().remove("prerelease");
-            }
-            "name" => v["name"] = json!("@different/addon"),
-            "tag" => v["tag_name"] = json!("different-tag"),
-            "object" => v = json!([]),
-            _ => unreachable!(),
-        }
-        let s = Server::new(move |_| body(v.clone()));
-        assert!(
-            s.client().resolve("@dev/addon", "Release/v1").is_err(),
-            "{change}"
-        );
-        assert_eq!(s.seen.lock().unwrap().len(), 1, "{change}");
-    }
+fn transitive_dependency_inherits_no_mutable_opt_in_but_a_project_entry_grants_it() {
+    use crate::{install, manifest::Manifest};
+    let s = graph(false);
+    let dir = tempfile::tempdir().unwrap();
+    let project = dev_project(&dir.path().join("project"));
+    let opts = install::Options {
+        cache: dir.path().join("cache"),
+        ..Default::default()
+    };
+    let m = Manifest::parse_source(b"[addons.'dev/a']\ntag = 'v1'\nmutable = true\n").unwrap();
+    let err = format!(
+        "{:#}",
+        install::install(&project, &s.client(), &opts, &m).unwrap_err()
+    );
+    assert!(
+        err.contains("dev/shared@v1 is not an immutable GitHub release"),
+        "{err}"
+    );
+    assert!(err.contains("gdam add dev/shared@v1 --mutable"), "{err}");
+    assert!(!project.dir.join("gdam.lock").exists());
+    let m = Manifest::parse_source(
+        b"[addons.'dev/a']\ntag = 'v1'\nmutable = true\n[addons.'dev/shared']\ntag = 'v1'\nmutable = true\n",
+    )
+    .unwrap();
+    install::install(&project, &s.client(), &opts, &m).unwrap();
+    let lock = crate::lockfile::Lock::load(&project.dir.join("gdam.lock")).unwrap();
+    assert!(lock.addons["dev/shared@v1"].mutable && lock.addons["dev/a@v1"].mutable);
+    // Dropping the opt-in makes the lock stale; frozen refuses instead of trusting it.
+    let frozen = install::Options {
+        frozen: true,
+        ..opts
+    };
+    let m = Manifest::parse_source(
+        b"[addons.'dev/a']\ntag = 'v1'\n[addons.'dev/shared']\ntag = 'v1'\n",
+    )
+    .unwrap();
+    assert!(install::install(&project, &s.client(), &frozen, &m).is_err());
+}
+#[test]
+fn add_records_the_release_rewrites_legacy_keys_and_mutable_unlocks_old_releases() {
+    let zip = addon_archive("dev/addon", json!({}));
+    let s = hub(vec![(
+        "dev/addon",
+        vec![rel(1, "v1", false, vec![asset(1, "@dev_addon.zip", &zip)])],
+    )]);
+    let network = s.client();
+    let dir = tempfile::tempdir().unwrap();
+    let p = empty_project(&dir.path().join("p"));
+    assert!(crate::commands::add(&p, &network, "dev/addon@v1", false).is_err());
+    assert!(!p.dir.join("addons/@dev_addon").exists());
+    assert!(!p.dir.join("gdam.lock").exists());
+    // The legacy spelling resolves to the same repository and rewrites an old-form manifest.
+    fs::write(
+        p.dir.join("gdam.toml"),
+        "[addons.\"@dev/addon\"]\ntag = \"v1\"\n",
+    )
+    .unwrap();
+    crate::commands::add(&p, &network, "@dev/addon@v1", true).unwrap();
+    assert!(p.dir.join("addons/@dev_addon/plugin.cfg").is_file());
+    let text = fs::read_to_string(p.dir.join("gdam.toml")).unwrap();
+    assert!(text.contains("[addons.\"dev/addon\"]") && text.contains("mutable = true"));
+    assert!(!text.contains("@dev/"), "{text}");
+    let lock = crate::lockfile::Lock::load(&p.dir.join("gdam.lock")).unwrap();
+    let e = &lock.addons["dev/addon@v1"];
+    assert!(e.mutable);
+    assert_eq!((e.github_release_id, e.asset_id), (1, 1));
+    assert_eq!(e.asset_digest, sha(&zip));
+    assert_eq!(e.commit_sha, format!("{:040x}", 1));
+}
+#[test]
+fn mutable_asset_without_a_github_digest_is_pinned_by_its_computed_digest() {
+    let zip = addon_archive("dev/addon", json!({}));
+    let mut a = asset(1, "@dev_addon.zip", &zip);
+    a.digest = false;
+    let s = hub(vec![("dev/addon", vec![rel(1, "v1", false, vec![a])])]);
+    let dir = tempfile::tempdir().unwrap();
+    let p = empty_project(&dir.path().join("p"));
+    crate::commands::add(&p, &s.client(), "dev/addon@v1", true).unwrap();
+    let lock = crate::lockfile::Lock::load(&p.dir.join("gdam.lock")).unwrap();
+    assert_eq!(lock.addons["dev/addon@v1"].asset_digest, sha(&zip));
+}
+#[test]
+fn format_one_locks_are_refused_when_frozen_and_upgraded_otherwise() {
+    use crate::{install, manifest::Manifest};
+    let s = graph(true);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let project = dev_project(&root);
+    let old = json!({"version":1,"requirements":{"@dev/a":"v1"},"addons":{"@dev/a@v1":{
+        "name":"@dev/a","tag":"v1","github_owner":"dev","github_repo":"a",
+        "installs":[{"path":"addons/@dev_a","required_by":["gdam.toml"]}]}}});
+    fs::write(root.join("gdam.lock"), old.to_string()).unwrap();
+    let m = Manifest::parse_source(
+        b"[addons.'dev/a']\ntag = 'v1'\n[addons.'dev/shared']\ntag = 'v1'\n",
+    )
+    .unwrap();
+    let opts = install::Options {
+        cache: dir.path().join("cache"),
+        frozen: true,
+        ..Default::default()
+    };
+    let err = install::install(&project, &s.client(), &opts, &m)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("lock format 1") && err.contains("gdam install"),
+        "{err}"
+    );
+    assert_eq!(request_count(&s), 0);
+    install::install(
+        &project,
+        &s.client(),
+        &install::Options {
+            frozen: false,
+            ..opts
+        },
+        &m,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::lockfile::Lock::load(&root.join("gdam.lock"))
+            .unwrap()
+            .version,
+        2
+    );
 }

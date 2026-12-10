@@ -11,7 +11,7 @@ pub mod github;
 pub mod lockfile;
 #[path = "internal/manifest/manifest.rs"]
 pub mod manifest;
-#[path = "internal/gdamdb/client.rs"]
+#[path = "internal/githubapi/network.rs"]
 pub mod network;
 #[path = "internal/project/project.rs"]
 pub mod project;

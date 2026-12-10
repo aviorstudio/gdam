@@ -1,10 +1,10 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 66bcb69288a701a55b3257bb2cbd145d59e17d572f9f61c3dddbd96409749f42 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 9ec186356cc7a8c0a272a6976bda5b794da564ddb3729011656bb0ec17fe8d53 -->
 
 # gdam
 
 gdam is the Godot Addon Manager.
 
-Use it to install, link, remove, and publish Godot addons from GitHub release assets through a small CLI and the public registry at [gdam.dev](https://gdam.dev).
+Use it to install, link and remove Godot addons straight from GitHub Releases. gdam talks only to GitHub: there is no registry server. By default it accepts only [immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases).
 
 ## Install The CLI
 
@@ -28,33 +28,39 @@ From a Godot project:
 
 ```sh
 gdam init
-gdam add @username/addon
+gdam add owner/repo
 gdam install
 ```
+
+An addon is identified by its GitHub repository, `owner/repo`. Its files are
+installed at `addons/@owner_repo` (for example `res://addons/@aviorstudio_gd-audio`).
+The older `@owner/repo` spelling is still read everywhere and is rewritten to
+`owner/repo` whenever a command updates `gdam.toml`.
 
 Install an exact, case-sensitive GitHub Release tag:
 
 ```sh
-gdam add @username/addon@Release-1
+gdam add owner/repo@Release-1
 ```
 
-Without a tag, the registry selects the newest stable (non-prerelease) Release.
-Exact tags may select prereleases. Tags are opaque: `v1.2.3` and `1.2.3` are
-different, and hash-looking text is accepted only when it names a registered
-GitHub Release. Tags may contain Git ref characters, including `/`, as long as
-the package specification remains unambiguous (tags cannot contain `@`).
+Without a tag, gdam picks the newest published, non-draft, non-prerelease
+GitHub Release that carries the addon's asset and is acceptable under the
+immutability rule below. Releases without that asset (for example a monorepo's
+`cli-v*` releases) are skipped. Exact tags may select prereleases. Tags are
+opaque: `v1.2.3` and `1.2.3` are different, and may contain Git ref characters
+including `/` (tags cannot contain `@`).
 
 Remove an addon:
 
 ```sh
-gdam remove @username/addon
+gdam remove owner/repo
 ```
 
 Link a local addon while developing it:
 
 ```sh
-gdam link @username/addon /path/to/addon
-gdam unlink @username/addon
+gdam link owner/repo /path/to/addon
+gdam unlink owner/repo
 ```
 
 Check your installed CLI version:
@@ -63,23 +69,53 @@ Check your installed CLI version:
 gdam --version
 ```
 
-If you hit GitHub rate limits while installing addons, set `GITHUB_TOKEN`.
+## Immutable releases
+
+gdam refuses a release whose GitHub `immutable` flag is not true:
+
+```
+aviorstudio/gd-audio@v0.0.2 is not an immutable GitHub release. Enable immutable
+releases in the repository settings and publish a new tag, or set `mutable = true`
+for this addon.
+```
+
+To accept a mutable release anyway, opt in per addon:
+
+```sh
+gdam add owner/repo@tag --mutable
+```
+
+```toml
+[addons."owner/repo"]
+tag = "v1.0.0"
+mutable = true
+```
+
+Dependencies inherit nothing. A dependency pulled in by another addon must itself
+be immutable unless your `gdam.toml` lists it with `mutable = true`. When a
+dependency is refused, the error names the exact command to run, for example
+`gdam add owner/dependency@v1.0.0 --mutable`; the entry pins that tag in your
+project, and the opt-in applies to every tag of that addon.
+
+## Release assets
+
+gdam installs the release asset named `@owner_repo.gdam.zip` when the release has
+one, otherwise `@owner_repo.zip` (for `owner/repo`; matched case-insensitively).
+Other assets are ignored. The archive holds the addon files at its root,
+including `plugin.cfg`.
 
 ## Environment
 
-| Variable          | Purpose                                                          |
-| ----------------- | ---------------------------------------------------------------- |
-| `GDAM_API_KEY` | Clerk publishing key used by `gdam publish` |
-| `GDAM_API_URL`    | Registry API base url, defaults to `https://api.gdam.dev`         |
-| `GITHUB_TOKEN`    | Optional GitHub token to avoid rate limits when downloading       |
+| Variable                  | Purpose                                                                           |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`, `GH_TOKEN` | Optional GitHub token, sent as a bearer token to avoid rate limits (needed for private repositories) |
+| `GITHUB_API_URL`          | GitHub API base url, defaults to `https://api.github.com` (set by GitHub Actions and GitHub Enterprise) |
 
-Set `GDAM_API_URL` to run the CLI against a local registry while developing it.
-The CLI ships no credentials of its own: reads are public, and publishing is
-authenticated with your Clerk publishing key.
+gdam works unauthenticated when no token is set. It ships no credentials of its own.
 
 ## Project Files
 
-`gdam init` creates a `gdam.toml` file in a Godot project. Each registered
+`gdam init` creates a `gdam.toml` file in a Godot project. Each
 dependency stores its exact Release tag in a `tag` field.
 `gdam add`, `gdam remove`, and `gdam install` keep the manifest in sync with
 installed addons under `res://addons/`.
@@ -91,26 +127,21 @@ Project manifests and local links use TOML. Published packages carry a generated
 ```toml
 package = "addon"
 
-[addons."@aviorstudio/gd-session"]
+[addons."aviorstudio/gd-session"]
 tag = "v0.0.1"
+# mutable = true   # accept a release that is not an immutable GitHub release
 ```
 
 Do not copy credentials into tracked source files.
 
 ## Dependencies
 
-An addon can depend on other addons. Its release asset ships a `gdam.json` at
-its root as the existing published package protocol, naming the exact tag of each addon
-it needs. The authored source is `addon/gdam.toml`; packaging projects its addons-only declaration into this JSON wire format:
-
-```json
-{ "addons": { "@aviorstudio/gd-session": { "tag": "v0.0.1" } } }
-```
-
-The publisher records that declaration with the release, and the registry
-refuses a release whose dependency is not itself published. `gdam install`
-reads the declarations from the registry, works out the whole set before
-downloading anything, and installs every release in it.
+An addon can depend on other addons. Its release archive ships a `gdam.toml` (or
+the older `gdam.json`) at its root naming the exact tag of each addon it needs,
+for example `{ "addons": { "aviorstudio/gd-session": { "tag": "v0.0.1" } } }`
+(`@owner/repo` keys are still read). `gdam install` reads these declarations from
+the verified archives, works out the whole set before installing anything, and
+installs every release in it. Each dependency must satisfy the immutability rule.
 
 A Godot project has one `addons/` directory and one global class namespace,
 so one copy of an addon normally serves everyone: it is installed at
@@ -134,14 +165,13 @@ func make_adapter():
 `deps.gd` holds a `PATHS` dictionary (addon name to its `res://` directory) and
 one `preload` constant per dependency script, named `<Addon>_<path>` with the
 owner and a leading `src/` dropped: `GdSession_credential_adapter` for
-`@aviorstudio/gd-session`'s `src/credential_adapter.gd`. It is rewritten on
+`aviorstudio/gd-session`'s `src/credential_adapter.gd`. It is rewritten on
 every install and must not be committed by the consuming project or shipped in
 a release asset.
 
 Two rules make a nested second copy possible. An addon that others depend on
 declares no `class_name`: Godot registers class names project-wide, so a second
-copy would fail to load, and the registry refuses such a release as a
-dependency. And an object that crosses an addon boundary (a credential adapter
+copy would fail to load, and such a release is a poor dependency. And an object that crosses an addon boundary (a credential adapter
 a game hands to gd-clerk, say) is matched by its methods, not by `is` against
 the dependency's class, because the game and the addon may hold different
 copies of that class.
@@ -152,70 +182,56 @@ own `gdam.toml` against the project's pins (they must name the same tags) and
 writes `addon/.gdam/deps.gd` there, so the addon under development reaches its
 dependencies exactly as an installed copy does.
 
-## The lock file
+## ## The lock file
 
-`gdam.lock` records what the project's pins resolved to: every release in the
-set, its GitHub release id, asset id and SHA-256, and every path it was
-installed to with the declaration that asked for it. `gdam add`, `gdam update`
-and `gdam remove` resolve and rewrite it. `gdam install` installs from the lock
-alone when it still answers `gdam.toml`, without consulting the registry, and
-verifies every download against the locked identity before extracting a byte.
-When `gdam.toml` has changed it re-resolves and rewrites the lock;
-`gdam install --frozen-lockfile` fails instead, which is what CI should run.
-Commit the lock.
+`gdam.lock` (format 2) records what the project's pins resolved to: every release
+in the set (keyed `owner/repo@tag`), its GitHub release id, tag commit, asset id,
+asset name and SHA-256 digest, whether it was accepted as `mutable`, its
+dependencies, and every path it was installed to with the declaration that asked
+for it. `gdam add`, `gdam update` and `gdam remove` resolve and rewrite it.
+`gdam install` installs from the lock alone when it still answers `gdam.toml`
+(same pins, same `mutable` opt-ins), making no GitHub API calls, and verifies every
+download against the locked digest before extracting a byte. When `gdam.toml` has
+changed it re-resolves and rewrites the lock; `gdam install --frozen-lockfile`
+fails instead, which is what CI should run. Commit the lock.
+
+A format 1 lock (from the registry-based gdam 0.2) is refused by `--frozen-lockfile`
+and upgraded by a plain `gdam install`.
 
 Updates verify every required download before replacing installed addons. A failed operation restores the prior manifest, lock and addon tree. An interrupted operation is recovered automatically before the next modifying command, including `gdam install`. Keep the generated `.gdam-state/` directory local; it contains the operation lock and recovery backups and ignores its own files in Git. Do not remove it while an operation or recovery is in progress.
 
 Verified downloads populate a digest-addressed archive cache.
 Use `gdam install --cache-dir /path/to/cache` to fill an explicit cache
 while online, then `gdam install --offline --cache-dir /path/to/cache` to restore
-from it without contacting the registry or GitHub. Offline mode requires a
+from it without contacting GitHub. Offline mode requires a
 matching frozen lock and rechecks every archive digest; a missing, modified or
 linked cache entry fails. It cannot discover newer releases or verify current
 remote release metadata.
 
-`gdam update @owner/addon@<tag>` moves one pin and re-resolves; it is the same
+`gdam update owner/repo@<tag>` moves one pin and re-resolves; it is the same
 command as `gdam add`.
 
-## Publishing Addons
+## Publishing addons
 
-Registry releases are installed from GitHub Release assets. Publish one exact
-GitHub Release tag and, optionally, an asset selector. There is no separate
-semantic package version.
-
-The asset name can be anything the publisher chooses. That ZIP should contain the addon files at the archive root, including `plugin.cfg`. gdam installs the asset into its local convention, such as `res://addons/@username_addon/`, regardless of the asset filename.
-
-For GitHub Actions, use [gdam-actions publish](https://github.com/aviorstudio/gdam-actions)
-with `permissions: id-token: write`; publishing uses GitHub OIDC
-and needs no stored publishing key.
-
-For manual publishing, create a publishing key from the app's settings page.
-gdam's Clerk tenant issues the `ak_…` key with the owner scopes you select.
-Set it as `GDAM_API_KEY` and publish an existing registered addon's release with:
-
-```sh
-gdam publish @username/addon Release-1 @owner_repo.zip
-```
-
-Publishing keys are scoped to selected users or orgs and can only publish releases for existing addons under that owner. The CLI reads the registered repository and complete release facts from GitHub
-before posting to the index. If `ASSET_NAME` is omitted, `gdam publish` uses `@owner_repo.zip` from `GITHUB_REPOSITORY` when available.
+Publish a GitHub Release with the asset described under Release assets, and turn
+on immutable releases in the repository settings so consumers can install it
+without opting in. There is no registry and no publish command.
 
 ## Download integrity and limits
 
-The registry supplies the GitHub Release ID, exact tag, commit SHA, asset ID,
-asset name, SHA-256 digest, publication time, and prerelease state. Before each
-install, gdam rechecks that identity with GitHub, downloads through the immutable
-asset-ID endpoint, and verifies the digest before extraction. Any release, tag,
-commit, asset, digest, truncation, or archive-layout drift fails closed.
+For the selected release gdam reads GitHub's release and asset metadata, downloads
+the asset through its asset-id endpoint and verifies the bytes against the asset
+`digest` GitHub reports (`sha256:...`); the digest is pinned in the lock and later
+installs refuse different bytes. An asset with no digest is accepted only for an
+addon marked `mutable = true`, and is then pinned by the digest gdam computes on
+first download. Truncation, size and archive-layout drift fail closed.
 
-Registry requests time out after 30 seconds and response bodies are limited to
-4 MiB. Asset downloads time out after two
-minutes, follow at most five redirects, and are limited to 128 MiB. Authorization
-is removed on cross-origin redirects. Extraction rejects absolute paths, `..`
-traversal, backslashes, and symlinks; it permits at most 10,000 entries and 512
-MiB total uncompressed content. ZIP assets must contain `plugin.cfg` at the
-archive root.
-
+API requests time out after 30 seconds and response bodies are limited to 4 MiB.
+Asset downloads time out after two minutes, follow at most five redirects, and are
+limited to 128 MiB. Authorization is removed on cross-origin redirects. Extraction
+rejects absolute paths, `..` traversal, backslashes, and symlinks; it permits at
+most 10,000 entries and 512 MiB total uncompressed content. Archives must contain
+`plugin.cfg` at the archive root.
 
 ## License
 
@@ -240,6 +256,6 @@ The verified executable is `.artifacts/build/gdam` (`gdam.exe` on Windows). CI r
 
 ## Machine results and project settings
 
-Use `gdam --json COMMAND [arguments]` for one versioned JSON result. Successful project mutations return the resulting manifest and project root. Publishing returns an acknowledgement after the registry accepts it. Progress and diagnostics use stderr; invalid use exits 2 and failed operations exit 1. Help and version succeed.
+Use `gdam --json COMMAND [arguments]` for one versioned JSON result. Successful project mutations return the resulting manifest and project root. Progress and diagnostics use stderr; invalid use exits 2 and failed operations exit 1. Help and version succeed.
 
 `gdam.toml` and `gdam.lock` remain project-local. Installation honors the existing platform cache directory; `install --cache-dir DIR` overrides it. Machine mode changes presentation, preserving transaction recovery, file ownership, dependency resolution and frozen/offline behavior.

@@ -17,8 +17,8 @@ BINARY = Path(os.environ.get('AKROS_TEST_BINARY', str(Path(os.environ.get('CARGO
 
 
 def environment():
-    env = {k: v for k, v in os.environ.items() if k not in ('GDAM_API_KEY', 'GITHUB_TOKEN')}
-    env['GDAM_API_URL'] = 'http://127.0.0.1:9'
+    env = {k: v for k, v in os.environ.items() if k not in ('GH_TOKEN', 'GITHUB_TOKEN')}
+    env['GITHUB_API_URL'] = 'http://127.0.0.1:9'
     return env
 
 
@@ -99,29 +99,28 @@ class NativeCLI(unittest.TestCase):
     def test_link_unlink_and_stored_relink_leave_external_source_untouched(self):
         self.success('init')
         before = inventory(self.source)
-        self.success('link', '@test/addon', str(self.source))
+        self.success('link', 'test/addon', str(self.source))
         destination = self.project/'addons/@test_addon'
         self.assertTrue(destination.is_symlink())
         self.assertEqual(destination.resolve(), self.source.resolve())
-        self.assertNotIn('link', tomllib.loads((self.project/'gdam.toml').read_text())['addons']['@test/addon'])
-        self.success('unlink', '@test/addon')
+        self.assertNotIn('link', tomllib.loads((self.project/'gdam.toml').read_text())['addons']['test/addon'])
+        self.success('unlink', 'test/addon')
         self.assertFalse(destination.exists())
-        self.success('link', '@test/addon')
+        self.success('link', 'test/addon')
         self.assertEqual(destination.resolve(), self.source.resolve())
         self.success('unlink', '--all')
         self.assertEqual(inventory(self.source), before)
-        self.assertFalse(tomllib.loads((self.project/'gdam.link.toml').read_text())['addons']['@test/addon']['enabled'])
+        self.assertFalse(tomllib.loads((self.project/'gdam.link.toml').read_text())['addons']['test/addon']['enabled'])
 
     def test_install_retains_local_link_when_replacing_a_registered_copy(self):
         self.success('init')
-        name = '@test/addon'
+        name = 'test/addon'
         (self.project/'gdam.toml').write_text(source_text({'addons': {name: {'tag': 'v1'}}}))
-        release = {'name': name, 'tag': 'v1', 'github_owner': 'test', 'github_repo': 'addon',
+        release = {'name': name, 'tag': 'v1',
                    'github_release_id': 1, 'commit_sha': 'a'*40, 'asset_id': 1,
                    'asset_name': 'fixture.zip', 'asset_digest': 'sha256:'+'0'*64,
-                   'published_at': '2026-10-01T00:00:00Z', 'prerelease': False,
-                   'editor_plugin': False, 'installs': [{'path': 'addons/@test_addon', 'required_by': ['gdam.toml']}]}
-        (self.project/'gdam.lock').write_text(json.dumps({'version': 1, 'requirements': {name: 'v1'}, 'addons': {name+'@v1': release}}))
+                   'published_at': '2026-10-01T00:00:00Z',                    'editor_plugin': False, 'installs': [{'path': 'addons/@test_addon', 'required_by': ['gdam.toml']}]}
+        (self.project/'gdam.lock').write_text(json.dumps({'version': 2, 'requirements': {name: 'v1'}, 'addons': {name+'@v1': release}}))
         self.success('link', name, str(self.source))
         before = inventory(self.source)
         self.success('install')
@@ -131,19 +130,19 @@ class NativeCLI(unittest.TestCase):
     def test_invalid_specs_and_colliding_paths_restore_project(self):
         self.success('init')
         before = inventory(self.project)
-        for spec in ('@missing', '@test/repo@tag', '@test/../../escape'):
+        for spec in ('@missing', 'test/repo@tag', 'test/../../escape'):
             result = invoke(BINARY, self.project, 'link', spec, str(self.source))
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(inventory(self.project), before)
-        self.success('link', '@test/a_b', str(self.source))
+        self.success('link', 'test/a_b', str(self.source))
         before = inventory(self.project)
-        result = invoke(BINARY, self.project, 'link', '@test_a/b', str(self.source))
+        result = invoke(BINARY, self.project, 'link', 'test_a/b', str(self.source))
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(inventory(self.project), before)
 
     def test_frozen_archive_install_preserves_lock_and_rolls_back_missing_plugin(self):
         self.success('init')
-        name = '@test/addon'
+        name = 'test/addon'
         (self.project/'gdam.toml').write_text(source_text({'addons': {name: {'tag': 'v1'}}}))
         cache = self.root/'cache'
         cache.mkdir()
@@ -156,12 +155,11 @@ class NativeCLI(unittest.TestCase):
             raw = output.getvalue()
             digest = hashlib.sha256(raw).hexdigest()
             (cache/(digest+'.zip')).write_bytes(raw)
-            release = {'name': name, 'tag': 'v1', 'github_owner': 'test', 'github_repo': 'addon',
+            release = {'name': name, 'tag': 'v1',
                        'github_release_id': 1, 'commit_sha': 'a'*40, 'asset_id': 1,
                        'asset_name': 'fixture.zip', 'asset_digest': 'sha256:'+digest,
-                       'published_at': '2026-10-01T00:00:00Z', 'prerelease': False,
-                       'editor_plugin': True, 'installs': [{'path': 'addons/@test_addon', 'required_by': ['gdam.toml']}]}
-            locked = json.dumps({'version': 1, 'requirements': {name: 'v1'}, 'addons': {name+'@v1': release}}, indent=4).encode()
+                       'published_at': '2026-10-01T00:00:00Z',                        'editor_plugin': True, 'installs': [{'path': 'addons/@test_addon', 'required_by': ['gdam.toml']}]}
+            locked = json.dumps({'version': 2, 'requirements': {name: 'v1'}, 'addons': {name+'@v1': release}}, indent=4).encode()
             (self.project/'gdam.lock').write_bytes(locked)
             before = inventory(self.project)
             result = invoke(BINARY, self.project, 'install', '--offline', '--cache-dir', str(cache))
@@ -181,14 +179,14 @@ class NativeCLI(unittest.TestCase):
         (external/'sentinel').write_bytes(b'preserve me')
         (self.project/'addons').symlink_to(external, target_is_directory=True)
         before = inventory(external)
-        result = invoke(BINARY, self.project, 'link', '@test/addon', str(self.source))
+        result = invoke(BINARY, self.project, 'link', 'test/addon', str(self.source))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(inventory(external), before)
         self.assertEqual((self.project/'addons').resolve(), external.resolve())
 
     def test_recovers_interrupted_native_journal_before_reading_manifest(self):
         self.success('init')
-        self.success('link', '@test/addon', str(self.source))
+        self.success('link', 'test/addon', str(self.source))
         before = inventory(self.project)
         entered, release = threading.Event(), threading.Event()
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -209,8 +207,8 @@ class NativeCLI(unittest.TestCase):
         process = None
         try:
             env = environment()
-            env['GDAM_API_URL'] = f'http://127.0.0.1:{server.server_port}'
-            process = subprocess.Popen([str(BINARY), 'add', '@test/new'], cwd=self.project,
+            env['GITHUB_API_URL'] = f'http://127.0.0.1:{server.server_port}'
+            process = subprocess.Popen([str(BINARY), 'add', 'test/new'], cwd=self.project,
                                        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertTrue(entered.wait(10), 'CLI never reached its prepared transaction')
             competing = invoke(BINARY, self.project, 'unlink', '--all')
@@ -227,7 +225,7 @@ class NativeCLI(unittest.TestCase):
             self.assertEqual(recovered.returncode, 0, recovered.stderr)
             self.assertFalse(journal.exists())
             self.assertEqual((self.project/'gdam.toml').read_bytes(), before['gdam.toml'][1])
-            self.assertFalse(tomllib.loads((self.project/'gdam.link.toml').read_text())['addons']['@test/addon']['enabled'])
+            self.assertFalse(tomllib.loads((self.project/'gdam.link.toml').read_text())['addons']['test/addon']['enabled'])
             self.assertEqual((self.source/'keep.gd').read_text(), 'extends RefCounted\n')
         finally:
             release.set()
