@@ -7,42 +7,47 @@ use crate::{
     spec::{PackageSpec, dir_name},
     transaction::Project,
 };
-use anyhow::Context;
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
 fn package(s: &str) -> Result<PackageSpec> {
-    let s = s.trim();
-    PackageSpec::parse(&if s.starts_with('@') {
-        s.to_owned()
-    } else {
-        format!("@{s}")
-    })
-    .map_err(input)
+    PackageSpec::parse(s).map_err(|e| input(format!("{e:#}")))
 }
 fn collision(m: &Manifest, name: &str) -> Result<String> {
-    let dir = dir_name(name).map_err(input)?;
+    let dir = dir_name(name).map_err(|e| input(format!("{e:#}")))?;
     for other in m.addons.keys() {
         if other != name {
             require(
-                dir_name(other).map_err(input)?.to_lowercase() != dir.to_lowercase(),
+                dir_name(other)
+                    .map_err(|e| input(format!("{e:#}")))?
+                    .to_lowercase()
+                    != dir.to_lowercase(),
                 format!("path addons/{dir} is already managed by {other}"),
             )?;
         }
     }
     Ok(dir)
 }
-pub fn add(p: &Project, network: &Network, s: &str) -> Result<()> {
+pub fn add(p: &Project, network: &Network, s: &str, mutable: bool) -> Result<()> {
     let pkg = package(s)?;
     let name = pkg.name();
     let mut m = p.manifest()?;
-    let r = install::ResolvedRoot::resolve(network, &name, &pkg.tag).map_err(input)?;
     let old = m.addons.get(&name).cloned().unwrap_or_default();
+    let mutable = mutable || old.mutable;
+    let r = install::ResolvedRoot::resolve(
+        network,
+        &name,
+        &pkg.tag,
+        mutable,
+        &install::default_cache(),
+    )
+    .map_err(|e| input(format!("{e:#}")))?;
     if linked(&old) {
         let mut old = old;
         old.tag = r.tag().into();
+        old.mutable = mutable;
         m.addons.insert(name.clone(), old.clone());
         p.save_manifest(&m)?;
         crate::progress!("updated {name}@{} (linked)", old.tag);
@@ -53,6 +58,7 @@ pub fn add(p: &Project, network: &Network, s: &str) -> Result<()> {
         name,
         Addon {
             tag: r.tag().into(),
+            mutable,
             link: old.link,
         },
     );
@@ -63,7 +69,7 @@ pub fn remove(p: &Project, network: &Network, s: &str) -> Result<()> {
     let pkg = package(s)?;
     require(
         pkg.tag.is_empty(),
-        "remove does not take a tag (use @username/addon)",
+        "remove does not take a tag (use owner/repo)",
     )?;
     let name = pkg.name();
     let mut m = p.manifest()?;
@@ -71,7 +77,7 @@ pub fn remove(p: &Project, network: &Network, s: &str) -> Result<()> {
         m.addons.contains_key(&name),
         format!("addon not found in gdam.toml: {name}"),
     )?;
-    let dir = dir_name(&name).map_err(input)?;
+    let dir = dir_name(&name).map_err(|e| input(format!("{e:#}")))?;
     let cfg = format!("res://addons/{dir}/plugin.cfg");
     if p.set_plugin(&cfg, false)? {
         crate::progress!("disabled {cfg}");
@@ -127,14 +133,13 @@ pub fn link(p: &Project, network: &Network, s: &str, path: Option<&str>) -> Resu
     let pkg = package(s)?;
     require(
         pkg.tag.is_empty(),
-        "link does not take a tag (use @username/addon)",
+        "link does not take a tag (use owner/repo)",
     )?;
     let name = pkg.name();
     let mut m = p.manifest()?;
     let existing = m.addons.get(&name).cloned();
     let editor = existing.as_ref().is_some_and(|a| {
-        network
-            .resolve(&name, &a.tag)
+        install::resolve_release(network, &name, &a.tag, a.mutable, &install::default_cache())
             .is_ok_and(|r| r.identity.editor_plugin)
     });
     let mut addon = existing.unwrap_or_default();
@@ -197,7 +202,7 @@ pub fn unlink(p: &Project, network: &Network, s: &str) -> Result<()> {
     let pkg = package(s)?;
     require(
         pkg.tag.is_empty(),
-        "unlink does not take a tag (use @username/addon)",
+        "unlink does not take a tag (use owner/repo)",
     )?;
     let name = pkg.name();
     let mut m = p.manifest()?;
@@ -209,7 +214,7 @@ pub fn unlink(p: &Project, network: &Network, s: &str) -> Result<()> {
     require(linked(&a), format!("addon is not linked: {name}"))?;
     let target = absolute(&p.dir, &a.link.as_ref().unwrap().path)?;
     a.link.as_mut().unwrap().enabled = false;
-    let dir = dir_name(&name).map_err(input)?;
+    let dir = dir_name(&name).map_err(|e| input(format!("{e:#}")))?;
     if p.root.try_exists("project.godot")? {
         aliases(p, &m, &name, &dir, &target)?;
     }
@@ -225,10 +230,12 @@ pub fn unlink(p: &Project, network: &Network, s: &str) -> Result<()> {
         crate::progress!("unlinked {name}");
         return Ok(());
     }
-    let r = network.resolve(&name, &a.tag).map_err(input)?;
+    let cache = install::default_cache();
+    let r = install::resolve_release(network, &name, &a.tag, a.mutable, &cache)
+        .map_err(|e| input(format!("{e:#}")))?;
     let tmp = tempfile::Builder::new().prefix("gdam-unlink-").tempdir()?;
-    let root =
-        install::prepare(network, &r.identity, tmp.path(), Path::new(""), false).map_err(input)?;
+    let root = install::prepare(network, &r.identity, tmp.path(), &cache, false)
+        .map_err(|e| input(format!("{e:#}")))?;
     p.root.create_dir_all("addons")?;
     p.remove(&dst)?;
     p.copy(&root, &dst)?;
@@ -247,34 +254,5 @@ pub fn unlink_all(p: &Project, network: &Network) -> Result<()> {
             unlink(p, network, &name)?;
         }
     }
-    Ok(())
-}
-pub fn publish(network: &Network, s: &str, tag: &str, asset: Option<&str>) -> Result<()> {
-    let pkg = PackageSpec::parse(s).map_err(input)?;
-    require(
-        pkg.tag.is_empty(),
-        "publish tag must be a separate argument",
-    )?;
-    let tag = tag.trim();
-    require(!tag.is_empty(), "release tag is required")?;
-    let key = std::env::var("GDAM_API_KEY").unwrap_or_default();
-    require(
-        key.trim().starts_with("ak_"),
-        "GDAM_API_KEY must be a Clerk publishing key",
-    )?;
-    let default = std::env::var("GITHUB_REPOSITORY").ok().and_then(|s| {
-        s.split_once('/')
-            .map(|(o, r)| format!("@{}_{}.zip", o.trim(), r.trim()))
-    });
-    let asset = asset
-        .filter(|s| !s.trim().is_empty())
-        .or(default.as_deref())
-        .unwrap_or("");
-    let (owner, repo) = network.repository(&pkg.name())?;
-    let (r, size) = network.publication_identity(&owner, &repo, tag, asset.trim())?;
-    network
-        .publish(key.trim(), &pkg.owner, &pkg.repo, &r, size)
-        .context("publishing release")?;
-    crate::progress!("published {}@{tag}", pkg.name());
     Ok(())
 }

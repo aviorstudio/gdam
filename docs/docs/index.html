@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Resolve, install, and publish GitHub-hosted addon releases for Godot projects.">
+  <meta name="description" content="Install Godot addons straight from immutable GitHub releases.">
   <meta name="theme-color" content="#101419">
   <meta property="og:title" content="Docs · gdam">
-  <meta property="og:description" content="Resolve, install, and publish GitHub-hosted addon releases for Godot projects.">
+  <meta property="og:description" content="Install Godot addons straight from immutable GitHub releases.">
   <meta property="og:image" content="https://www.gdam.dev/assets/install.png">
   <title>Docs · gdam</title>
   <link rel="canonical" href="https://www.gdam.dev/docs/">
@@ -28,10 +28,11 @@
   <aside class="on-page">
     <nav aria-label="On this page">
       <details open><summary>Setup</summary><div class="on-page-subsections" role="group" aria-label="Setup topics"><a href="#setup">Keep the manifest and lock together</a>
-<a href="#access">Connect to the registry</a></div></details>
+<a href="#access">Connect to GitHub</a>
+<a href="#immutable">Accept only immutable releases</a></div></details>
       <details open><summary>Usage</summary><div class="on-page-subsections" role="group" aria-label="Usage topics"><a href="#usage">Select and change tagged releases</a>
 <a href="#links">Develop against a local addon</a>
-<a href="#publish">Publish an existing GitHub release</a></div></details>
+<a href="#publish">Publish an addon release</a></div></details>
       <details open><summary>Testing</summary><div class="on-page-subsections" role="group" aria-label="Testing topics"><a href="#testing">Require an exact lock in CI</a>
 <a href="#source">Verify gdam from source</a></div></details>
       <details open><summary>Architecture</summary><div class="on-page-subsections" role="group" aria-label="Architecture topics"><a href="#architecture">How an installation is resolved</a>
@@ -47,12 +48,17 @@
 <div class="docs-sections">
 <section>
   <h3 id="manifest">Keep the manifest and lock together</h3>
-<p><code>gdam.toml</code> holds the project’s addon tags. <code>gdam.lock</code> records the resolved releases, asset digests and install paths. <code>gdam.link.toml</code> holds local checkout links. Review the manifest and lock diff together after each dependency change.</p><div class="listing"><div class="listing-bar"><strong><span class="file-icon" aria-hidden="true"></span>gdam.toml</strong><button type="button" class="copy" data-copy aria-label="Copy gdam.toml" title="Copy" hidden></button></div><pre tabindex="0"><code>[addons.&quot;@aviorstudio/gd-audio&quot;]
-tag = &quot;v0.0.2&quot;</code></pre></div>
+<p><code>gdam.toml</code> holds the project’s addon tags, keyed by GitHub repository (<code>owner/repo</code>). The older <code>@owner/repo</code> keys are still read and are rewritten when a command updates the manifest. <code>gdam.lock</code> records the resolved releases, asset digests and install paths. <code>gdam.link.toml</code> holds local checkout links. Review the manifest and lock diff together after each dependency change.</p><div class="listing"><div class="listing-bar"><strong><span class="file-icon" aria-hidden="true"></span>gdam.toml</strong><button type="button" class="copy" data-copy aria-label="Copy gdam.toml" title="Copy" hidden></button></div><pre tabindex="0"><code>[addons.&quot;aviorstudio/gd-audio&quot;]
+tag = &quot;v0.0.2&quot;
+mutable = true  # only when the release is not immutable</code></pre></div>
 </section>
 <section>
-  <h3 id="access">Connect to the registry</h3>
-<p>Reading the registry is public. The CLI defaults to <code>https://api.gdam.dev</code>. Optional <code>GITHUB_TOKEN</code> authenticates GitHub asset requests if you are rate limited. Keep tokens outside your project files. Use <code>GDAM_API_URL</code> to select a dedicated test registry.</p>
+  <h3 id="access">Connect to GitHub</h3>
+<p>gdam talks only to GitHub; there is no registry server and nothing to sign in to. It works without credentials. Set <code>GITHUB_TOKEN</code> or <code>GH_TOKEN</code> to send a bearer token that avoids rate limits and reaches private repositories. <code>GITHUB_API_URL</code> selects another API origin, such as GitHub Enterprise (GitHub Actions sets it for you). Keep tokens outside your project files.</p>
+</section>
+<section>
+  <h3 id="immutable">Accept only immutable releases</h3>
+<p>By default gdam installs a release only if GitHub marks it immutable. Otherwise it stops with: <em>owner/repo@tag is not an immutable GitHub release. Enable immutable releases in the repository settings and publish a new tag, or set <code>mutable = true</code> for this addon.</em> To accept a mutable release anyway, opt in for that addon with <code>--mutable</code> or <code>mutable = true</code> in <code>gdam.toml</code>. The opt-in applies to every tag of that addon.</p><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam add owner/addon@Release-1 --mutable</code><button type="button" class="copy" data-copy aria-label="Copy add a mutable release command" title="Copy" hidden></button></div></div><p>Dependencies inherit nothing. A dependency that another addon pulls in must itself be immutable unless your <code>gdam.toml</code> lists it with <code>mutable = true</code>. When one is refused, the error prints the exact command to run, for example <code>gdam add owner/dependency@v1.0.0 --mutable</code>; the entry then pins that tag in your project. An asset that GitHub reports no digest for is accepted only for a mutable addon, and gdam pins the digest it computes on first download.</p>
 </section>
 </div>
 </section><section>
@@ -60,18 +66,18 @@ tag = &quot;v0.0.2&quot;</code></pre></div>
 <div class="docs-sections">
 <section>
   <h3 id="pins">Select and change tagged releases</h3>
-<p>A spec without a tag selects the newest published release that is not a prerelease. Explicit tags match case and punctuation exactly and can select a prerelease. <code>gdam update</code> changes one pin and resolves the dependency set again.</p><div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>gdam add @owner/addon
-gdam update @owner/addon@Release-2
-gdam remove @owner/addon</code></pre></div>
+<p>A spec without a tag selects the newest published release that is not a draft or prerelease, carries the addon’s asset and satisfies the immutability rule. Releases without the asset, such as a monorepo’s <code>cli-v*</code> releases, are skipped. Explicit tags match case and punctuation exactly and can select a prerelease. <code>gdam update</code> changes one pin and resolves the dependency set again.</p><div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>gdam add owner/addon
+gdam update owner/addon@Release-2
+gdam remove owner/addon</code></pre></div>
 </section>
 <section>
   <h3 id="links">Develop against a local addon</h3>
-<p>Link a local directory with the addon’s files to test it from a consuming Godot project. The link lives in the local link configuration, keeping the published tag in the project manifest. Unlink when you want to return to the registered release.</p><div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>gdam link @owner/addon /absolute/path/to/addon
-gdam unlink @owner/addon</code></pre></div>
+<p>Link a local directory with the addon’s files to test it from a consuming Godot project. The link lives in the local link configuration, keeping the published tag in the project manifest. Unlink when you want to return to the released version.</p><div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>gdam link owner/addon /absolute/path/to/addon
+gdam unlink owner/addon</code></pre></div>
 </section>
 <section>
-  <h3 id="publish">Publish an existing GitHub release</h3>
-<p>Package the addon files in a ZIP with <code>plugin.cfg</code> at its root. Attach the ZIP to the GitHub Release, then register the tag and asset name. For a manual publish of an existing registry addon, set a scoped <code>GDAM_API_KEY</code> from the registry settings.</p><div class="listing"><div class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam publish @owner/addon Release-2 addon.zip</code><button type="button" class="copy" data-copy aria-label="Copy register a release command" title="Copy" hidden></button></div></div><p>Use the <a href="https://github.com/aviorstudio/gdam-actions">gdam publishing action</a> for GitHub OIDC-based publishing. Review the action’s instructions and its <code>id-token: write</code> permission when adding it to an addon release workflow.</p>
+  <h3 id="publish">Publish an addon release</h3>
+<p>There is no registry and no publish command: a GitHub Release is the package. Attach a ZIP with the addon files and <code>plugin.cfg</code> at its root, named <code>@owner_repo.gdam.zip</code> or <code>@owner_repo.zip</code> for <code>owner/repo</code>. When a release has both, gdam installs the <code>.gdam.zip</code>; other assets are ignored. Turn on immutable releases in the repository settings so consumers can install it without opting in. gdam installs the files at <code>res://addons/@owner_repo/</code>.</p><p>To declare dependencies, ship a <code>gdam.toml</code> (or the older <code>gdam.json</code>) at the archive root naming the exact tag of each addon the release needs.</p>
 </section>
 </div>
 </section><section>
@@ -79,7 +85,7 @@ gdam unlink @owner/addon</code></pre></div>
 <div class="docs-sections">
 <section>
   <h3 id="frozen">Require an exact lock in CI</h3>
-<figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam install --frozen-lockfile</code><button type="button" class="copy" data-copy aria-label="Copy check the lock and restore addons command" title="Copy" hidden></button></figcaption><img src="../assets/lock.png" width="900" height="520" alt="A frozen install restores GD Audio. The lock records the tag, asset identity, and install path." loading="lazy"></figure><p>A missing or stale lock fails a frozen install. On your development machine, run <code>gdam install</code> to resolve intended changes before committing the refreshed lock. For automated consumers, <code>gdam --json install --frozen-lockfile</code> emits a single result document on stdout.</p>
+<figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam install --frozen-lockfile</code><button type="button" class="copy" data-copy aria-label="Copy check the lock and restore addons command" title="Copy" hidden></button></figcaption><img src="../assets/lock.png" width="900" height="520" alt="A frozen install restores GD Audio. The lock records the tag, asset identity, and install path." loading="lazy"></figure><p>A missing or stale lock fails a frozen install; so does a lock whose <code>mutable</code> opt-ins no longer match <code>gdam.toml</code>. A format 1 lock from gdam 0.2 is refused with a prompt to run <code>gdam install</code>, which upgrades it to format 2. On your development machine, run <code>gdam install</code> to resolve intended changes before committing the refreshed lock. For automated consumers, <code>gdam --json install --frozen-lockfile</code> emits a single result document on stdout.</p>
 </section>
 <section>
   <h3 id="source">Verify gdam from source</h3>
@@ -93,11 +99,11 @@ mise run test</code></pre></div>
 <div class="docs-sections">
 <section>
   <h3 id="resolve">How an installation is resolved</h3>
-<figure class="diagram"><figcaption>From addon tag to installed files</figcaption><ol class="flow"><li><strong>Manifest</strong><span>Read exact tag requirements</span></li><li class="focus-node"><strong>Resolve</strong><span>Build the dependency plan</span></li><li><strong>Verify</strong><span>Check asset identity and SHA-256</span></li><li><strong>Install</strong><span>Apply the plan and write the lock</span></li></ol></figure><p>The registry indexes GitHub release facts. GitHub hosts the ZIP bytes. A matching lock can supply the plan directly. The CLI checks the archive before extraction. A failed update restores its previous state. After an interrupted change, the next modifying command performs recovery using <code>.gdam-state/</code>.</p>
+<figure class="diagram"><figcaption>From addon tag to installed files</figcaption><ol class="flow"><li><strong>Manifest</strong><span>Read exact tag requirements</span></li><li class="focus-node"><strong>Resolve</strong><span>Read GitHub releases and build the plan</span></li><li><strong>Verify</strong><span>Check the asset digest</span></li><li><strong>Install</strong><span>Apply the plan and write the lock</span></li></ol></figure><p>gdam reads release metadata and downloads the ZIP from GitHub, then verifies the bytes against the digest GitHub reports and pins it in <code>gdam.lock</code> (format 2). A matching lock supplies the plan directly, with no GitHub API calls and a digest check before extraction. A failed update restores its previous state. After an interrupted change, the next modifying command performs recovery using <code>.gdam-state/</code>.</p>
 </section>
 <section>
   <h3 id="dependency-address">Resolve transitive addon paths</h3>
-<p>The addon package can declare exact dependency tags. When two consumers need different tags, gdam can place a second copy under the consumer’s <code>.gdam/</code> directory. An addon uses the generated <code>.gdam/deps.gd</code> to find its dependency regardless of install path. Packages used as dependencies cannot rely on project-wide <code>class_name</code> registrations.</p><p>The <a href="https://github.com/aviorstudio/gdam#dependencies">dependency reference</a> shows how to preload scripts through the generated file.</p>
+<p>The addon package can declare exact dependency tags; each dependency must satisfy the immutability rule. When two consumers need different tags, gdam can place a second copy under the consumer’s <code>.gdam/</code> directory. An addon uses the generated <code>.gdam/deps.gd</code> to find its dependency regardless of install path. Packages used as dependencies cannot rely on project-wide <code>class_name</code> registrations.</p><p>The <a href="https://github.com/aviorstudio/gdam#dependencies">dependency reference</a> shows how to preload scripts through the generated file.</p>
 </section>
 </div>
 </section><section>
@@ -105,7 +111,7 @@ mise run test</code></pre></div>
 <div class="docs-sections">
 <section>
   <h3 id="audio">Add GD Audio</h3>
-<figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam add @aviorstudio/gd-audio@v0.0.2</code><button type="button" class="copy" data-copy aria-label="Copy install the published GD Audio addon command" title="Copy" hidden></button></figcaption><img src="../assets/install.png" width="900" height="520" alt="gdam installs GD Audio v0.0.2, enables its plugin, and records the tag in gdam.toml." loading="lazy"></figure><p>This pins a specific <a href="https://github.com/aviorstudio/gd-audio/releases/tag/v0.0.2">published GD Audio release</a>. The preview was captured with the released CLI, a local registry fixture, and the real GitHub release asset.</p>
+<figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam add aviorstudio/gd-audio@v0.0.2 --mutable</code><button type="button" class="copy" data-copy aria-label="Copy install the published GD Audio addon command" title="Copy" hidden></button></figcaption><img src="../assets/install.png" width="900" height="520" alt="gdam installs GD Audio v0.0.2, enables its plugin, and records the tag in gdam.toml." loading="lazy"></figure><p>This pins a specific <a href="https://github.com/aviorstudio/gd-audio/releases/tag/v0.0.2">published GD Audio release</a>. GD Audio’s current releases are not immutable, so this example uses <code>--mutable</code>; omit it for an immutable release.</p>
 </section>
 <section>
   <h3 id="cached">Restore without internet access</h3>

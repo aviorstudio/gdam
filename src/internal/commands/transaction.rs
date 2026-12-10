@@ -436,7 +436,7 @@ impl Project {
             }
         }
         if root.try_exists("gdam.lock")? {
-            let lock = Lock::load(&project.dir.join("gdam.lock"))?;
+            let lock = Lock::read(&project.dir.join("gdam.lock"))?;
             for p in lock.paths() {
                 check_parents(root, &p)?;
             }

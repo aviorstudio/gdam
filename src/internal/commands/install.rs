@@ -22,16 +22,22 @@ pub struct Options {
     pub cache: PathBuf,
 }
 // The result belongs to this command's network and cannot be supplied from a
-// different registry or retained as a cross-command cache.
+// different GitHub endpoint or retained as a cross-command cache.
 pub(crate) struct ResolvedRoot<'a> {
     network: &'a Network,
     release: Release,
 }
 impl<'a> ResolvedRoot<'a> {
-    pub(crate) fn resolve(network: &'a Network, name: &str, tag: &str) -> Result<Self> {
+    pub(crate) fn resolve(
+        network: &'a Network,
+        name: &str,
+        tag: &str,
+        mutable: bool,
+        cache: &Path,
+    ) -> Result<Self> {
         Ok(Self {
             network,
-            release: network.resolve(name, tag)?,
+            release: resolve_release(network, name, tag, mutable, cache)?,
         })
     }
     pub(crate) fn tag(&self) -> &str {
@@ -43,6 +49,85 @@ impl<'a> ResolvedRoot<'a> {
             && self.release.identity.tag == tag)
             .then_some(&self.release)
     }
+}
+/// The default archive cache, or none when the platform has no cache directory.
+pub fn default_cache() -> PathBuf {
+    cache_dir().unwrap_or_default()
+}
+/// Resolve `name` (`owner/repo`) at `tag` (latest when empty) from GitHub Releases, then read
+/// its dependencies and editor-plugin flag from the verified archive. A `mutable` asset that
+/// GitHub gave no digest is pinned by the digest computed here (trust on first use).
+pub fn resolve_release(
+    network: &Network,
+    name: &str,
+    tag: &str,
+    mutable: bool,
+    cache: &Path,
+) -> Result<Release> {
+    let mut identity = network.select_release(name, tag, mutable)?;
+    let temp = tempfile::Builder::new().prefix("gdam-resolve-").tempdir()?;
+    let package = temp.path().join("release-asset.zip");
+    if identity.asset_digest.is_empty() {
+        identity.asset_digest = network.fetch_asset(&identity, &package, cache)?;
+    } else {
+        network.download(&identity, &package, cache, false)?;
+    }
+    let root = extract_package(&package, &temp.path().join("release-asset"), &identity)?;
+    identity.dependencies = archive_dependencies(&root)
+        .with_context(|| format!("reading dependencies of {}@{}", identity.name, identity.tag))?;
+    identity.editor_plugin = editor_plugin(&root)?;
+    Ok(Release {
+        identity,
+        global_classes: Vec::new(),
+        local: false,
+    })
+}
+fn editor_plugin(root: &Path) -> Result<bool> {
+    let text = fs::read_to_string(root.join("plugin.cfg"))?;
+    Ok(text.lines().any(|l| {
+        l.trim_start()
+            .strip_prefix("script")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    }))
+}
+fn extract_package(
+    package: &Path,
+    destination: &Path,
+    release: &lockfile::Release,
+) -> Result<PathBuf> {
+    let root = archive::extract(package, destination, false)?;
+    ensure!(
+        root.join("plugin.cfg").is_file(),
+        "release asset {} is missing plugin.cfg at archive root",
+        release.asset_name
+    );
+    Ok(root)
+}
+/// Dependencies a published archive declares: `gdam.toml`, or the `gdam.json` that
+/// publishers ship at the archive root. Legacy `@owner/repo` keys are normalised.
+pub fn archive_dependencies(root: &Path) -> Result<BTreeMap<String, String>> {
+    let toml = root.join("gdam.toml");
+    let json = root.join("gdam.json");
+    let m = if toml.exists() {
+        Manifest::parse_source(&fsutil::read_limited(&toml, fsutil::MAX_JSON)?)?
+    } else if json.exists() {
+        Manifest::parse(&fsutil::read_limited(&json, fsutil::MAX_JSON)?)?
+    } else {
+        return Ok(BTreeMap::new());
+    };
+    dependency_tags(m, root)
+}
+fn dependency_tags(m: Manifest, at: &Path) -> Result<BTreeMap<String, String>> {
+    let mut deps = BTreeMap::new();
+    for (name, a) in m.addons {
+        ensure!(
+            !a.tag.trim().is_empty(),
+            "{}: dependency {name} needs an exact tag",
+            at.display()
+        );
+        deps.insert(name, a.tag);
+    }
+    Ok(deps)
 }
 pub fn linked(addon: &crate::manifest::Addon) -> bool {
     addon
@@ -110,16 +195,7 @@ pub fn package_dependencies(path: &Path) -> Result<BTreeMap<String, String>> {
         return Ok(BTreeMap::new());
     }
     let m = Manifest::parse_source(&fsutil::read_limited(&p, fsutil::MAX_JSON)?)?;
-    let mut deps = BTreeMap::new();
-    for (name, a) in m.addons {
-        ensure!(
-            !a.tag.trim().is_empty(),
-            "{}: dependency {name} needs an exact tag",
-            p.display()
-        );
-        deps.insert(name, a.tag);
-    }
-    Ok(deps)
+    dependency_tags(m, &p)
 }
 pub fn lock_from_plan(pins: &BTreeMap<String, String>, plan: &Plan) -> Lock {
     let mut lock = Lock::new();
@@ -198,13 +274,7 @@ pub fn prepare(
     fs::create_dir_all(temp)?;
     let package = temp.join("release-asset.zip");
     network.download(release, &package, cache, offline)?;
-    let root = archive::extract(&package, &temp.join("release-asset"), false)?;
-    ensure!(
-        root.join("plugin.cfg").is_file(),
-        "release asset {} is missing plugin.cfg at archive root",
-        release.asset_name
-    );
-    Ok(root)
+    extract_package(&package, &temp.join("release-asset"), release)
 }
 pub fn prune(
     project: &Project,
@@ -247,7 +317,7 @@ fn install_plan(
     let frozen = opts.frozen || opts.offline;
     let mut destinations = BTreeSet::new();
     for name in m.addons.keys() {
-        let dir = dir_name(name).map_err(input)?;
+        let dir = dir_name(name).map_err(|e| input(format!("{e:#}")))?;
         require(
             destinations.insert(dir.to_lowercase()),
             format!("addon directory collision in gdam.toml: {name}"),
@@ -258,32 +328,51 @@ fn install_plan(
         if linked(a) {
             links.insert(
                 name.clone(),
-                absolute(&project.dir, &a.link.as_ref().unwrap().path).map_err(input)?,
+                absolute(&project.dir, &a.link.as_ref().unwrap().path)
+                    .map_err(|e| input(format!("{e:#}")))?,
             );
         }
     }
     let mut pins = m.pins();
+    let mutables = m.mutables();
+    let cache = if opts.cache.as_os_str().is_empty() {
+        default_cache()
+    } else {
+        opts.cache.clone()
+    };
     let previous = if project.root.try_exists("gdam.lock")? {
-        Some(Lock::load(&project.dir.join("gdam.lock"))?)
+        Some(Lock::read(&project.dir.join("gdam.lock"))?)
     } else {
         None
     };
     let (plan, lock, write_lock) = if let Some(old) = previous
         .as_ref()
-        .filter(|old| links.is_empty() && old.matches(&pins))
+        .filter(|old| links.is_empty() && old.matches(&pins, &mutables))
     {
-        (plan_from_lock(old).map_err(input)?, old.clone(), false)
+        (
+            plan_from_lock(old).map_err(|e| input(format!("{e:#}")))?,
+            old.clone(),
+            false,
+        )
     } else {
         if frozen {
-            return Err(input(if previous.is_none() {
-                "--frozen-lockfile requires gdam.lock; run `gdam install` once to create it"
-            } else {
-                "gdam.lock does not answer gdam.toml; run `gdam install` without --frozen-lockfile to re-resolve"
-            }));
+            return Err(input(
+                if previous.as_ref().is_some_and(|l| !l.is_current()) {
+                    Lock::legacy_message()
+                } else if previous.is_none() {
+                    "--frozen-lockfile requires gdam.lock; run `gdam install` once to create it"
+                } else {
+                    "gdam.lock does not answer gdam.toml; run `gdam install` without --frozen-lockfile to re-resolve"
+                },
+            ));
         }
+        let mut latest: Vec<Release> = Vec::new();
         for (name, tag) in &mut pins {
             if tag.is_empty() {
-                *tag = network.resolve(name, "").map_err(input)?.identity.tag;
+                let r = resolve_release(network, name, "", mutables.contains(name), &cache)
+                    .map_err(|e| input(format!("{e:#}")))?;
+                *tag = r.identity.tag.clone();
+                latest.push(r);
             }
         }
         let mut roots = pins.clone();
@@ -303,18 +392,32 @@ fn install_plan(
                     ..Release::default()
                 });
             }
-            let r = match root.and_then(|r| r.matching(network, name, tag)) {
+            let known = root.and_then(|r| r.matching(network, name, tag)).or_else(|| {
+                latest
+                    .iter()
+                    .find(|r| r.identity.name == name && r.identity.tag == tag)
+            });
+            let r = match known {
                 Some(r) => r.clone(),
-                None => network.resolve(name, tag)?,
+                None => resolve_release(network, name, tag, mutables.contains(name), &cache)
+                    .map_err(|e| {
+                        if roots.contains_key(name) || !format!("{e}").contains("immutable") {
+                            e
+                        } else {
+                            e.context(format!(
+                                "{name} is a dependency, which inherits no `mutable` opt-in; to accept it add it to gdam.toml with `gdam add {name}@{tag} --mutable`"
+                            ))
+                        }
+                    })?,
             };
             ensure!(
                 r.identity.tag == tag,
-                "registry answered {} for tag {tag}",
+                "GitHub answered {} for tag {tag}",
                 r.identity.tag
             );
             Ok(r)
         })
-        .map_err(input)?;
+        .map_err(|e| input(format!("{e:#}")))?;
         let lock = lock_from_plan(&pins, &plan);
         (plan, lock, true)
     };
@@ -337,11 +440,6 @@ fn install_plan(
     project.root.create_dir_all("addons")?;
     let has_godot = project.root.try_exists("project.godot")?;
     let temp = tempfile::Builder::new().prefix("gdam-install-").tempdir()?;
-    let cache = if opts.cache.as_os_str().is_empty() {
-        cache_dir()?
-    } else {
-        opts.cache.clone()
-    };
     let mut prepared = BTreeMap::new();
     for (i, c) in plan.copies.iter().enumerate() {
         network.check_deadline()?;
@@ -355,7 +453,7 @@ fn install_plan(
             &cache,
             opts.offline,
         )
-        .map_err(input)?;
+        .map_err(|e| input(format!("{e:#}")))?;
         prepared.insert(i, root);
     }
     for (i, c) in plan.copies.iter().enumerate() {
@@ -414,7 +512,7 @@ fn install_plan(
                 m.package
             ),
         )?;
-        let deps = package_dependencies(&path).map_err(input)?;
+        let deps = package_dependencies(&path).map_err(|e| input(format!("{e:#}")))?;
         let mut paths = BTreeMap::new();
         for (name, tag) in deps {
             let have = plan.hoisted.get(&name);
