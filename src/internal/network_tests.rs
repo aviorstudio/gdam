@@ -709,7 +709,7 @@ fn add_records_the_release_rewrites_legacy_keys_and_mutable_unlocks_old_releases
     let network = s.client();
     let dir = tempfile::tempdir().unwrap();
     let p = empty_project(&dir.path().join("p"));
-    assert!(crate::commands::add(&p, &network, "dev/addon@v1", false).is_err());
+    assert!(crate::commands::add(&p, &network, "dev/addon@v1", false, false).is_err());
     assert!(!p.dir.join("addons/@dev_addon").exists());
     assert!(!p.dir.join("gdam.lock").exists());
     // The legacy spelling resolves to the same repository and rewrites an old-form manifest.
@@ -718,7 +718,7 @@ fn add_records_the_release_rewrites_legacy_keys_and_mutable_unlocks_old_releases
         "[addons.\"@dev/addon\"]\ntag = \"v1\"\n",
     )
     .unwrap();
-    crate::commands::add(&p, &network, "@dev/addon@v1", true).unwrap();
+    crate::commands::add(&p, &network, "@dev/addon@v1", true, false).unwrap();
     assert!(p.dir.join("addons/@dev_addon/plugin.cfg").is_file());
     let text = fs::read_to_string(p.dir.join("gdam.toml")).unwrap();
     assert!(text.contains("[addons.\"dev/addon\"]") && text.contains("mutable = true"));
@@ -738,7 +738,7 @@ fn mutable_asset_without_a_github_digest_is_pinned_by_its_computed_digest() {
     let s = hub(vec![("dev/addon", vec![rel(1, "v1", false, vec![a])])]);
     let dir = tempfile::tempdir().unwrap();
     let p = empty_project(&dir.path().join("p"));
-    crate::commands::add(&p, &s.client(), "dev/addon@v1", true).unwrap();
+    crate::commands::add(&p, &s.client(), "dev/addon@v1", true, false).unwrap();
     let lock = crate::lockfile::Lock::load(&p.dir.join("gdam.lock")).unwrap();
     assert_eq!(lock.addons["dev/addon@v1"].asset_digest, sha(&zip));
 }
@@ -786,4 +786,85 @@ fn format_one_locks_are_refused_when_frozen_and_upgraded_otherwise() {
             .version,
         2
     );
+}
+fn plugin_hub() -> Server {
+    let zip = addon_archive("dev/addon", json!({}));
+    hub(vec![(
+        "dev/addon",
+        vec![
+            rel(2, "v2", true, vec![asset(2, "@dev_addon.gdam.zip", &zip)]),
+            rel(1, "v1", true, vec![asset(1, "@dev_addon.gdam.zip", &zip)]),
+        ],
+    )])
+}
+const PLUGIN: &str = "res://addons/@dev_addon/plugin.cfg";
+fn godot_text(p: &crate::transaction::Project) -> String {
+    fs::read_to_string(p.dir.join("project.godot")).unwrap()
+}
+#[test]
+fn frozen_and_offline_installs_leave_project_godot_byte_identical() {
+    use crate::{install, manifest::Manifest};
+    let s = plugin_hub();
+    let dir = tempfile::tempdir().unwrap();
+    let p = dev_project(&dir.path().join("p"));
+    let cache = dir.path().join("cache");
+    let m = Manifest::parse_source(b"[addons.'dev/addon']\ntag = 'v1'\n").unwrap();
+    let opts = install::Options {
+        cache: cache.clone(),
+        ..Default::default()
+    };
+    install::install(&p, &s.client(), &opts, &m).unwrap();
+    assert!(godot_text(&p).contains(PLUGIN));
+    // A project that keeps the plugin off: frozen restores the folder, never the entry.
+    let off = "config_version=5\n[application]\nconfig/name=\"Kept off\"\n";
+    for offline in [false, true] {
+        fs::write(p.dir.join("project.godot"), off).unwrap();
+        fs::remove_dir_all(p.dir.join("addons")).unwrap();
+        let frozen = install::Options {
+            cache: cache.clone(),
+            offline,
+            frozen: true,
+        };
+        install::install(&p, &s.client(), &frozen, &m).unwrap();
+        assert!(p.dir.join("addons/@dev_addon/plugin.cfg").is_file());
+        assert_eq!(
+            fs::read(p.dir.join("project.godot")).unwrap(),
+            off.as_bytes()
+        );
+    }
+}
+#[test]
+fn editor_plugin_false_stays_disabled_on_add_install_and_update_but_default_enables() {
+    use crate::{commands, install, manifest::Manifest};
+    let s = plugin_hub();
+    let dir = tempfile::tempdir().unwrap();
+    let p = dev_project(&dir.path().join("p"));
+    p.save_manifest(&Manifest::default()).unwrap();
+    let n = s.client();
+    let before = godot_text(&p);
+    commands::add(&p, &n, "dev/addon@v1", false, true).unwrap();
+    assert_eq!(godot_text(&p), before);
+    let text = fs::read_to_string(p.dir.join("gdam.toml")).unwrap();
+    assert!(text.contains("editor_plugin = false"), "{text}");
+    // install and update keep honouring the manifest, with and without a lock.
+    let m = p.manifest().unwrap();
+    install::install(&p, &n, &install::Options::default(), &m).unwrap();
+    assert_eq!(godot_text(&p), before);
+    fs::remove_file(p.dir.join("gdam.lock")).unwrap();
+    install::install(&p, &n, &install::Options::default(), &m).unwrap();
+    assert_eq!(godot_text(&p), before);
+    commands::add(&p, &n, "dev/addon@v2", false, false).unwrap();
+    assert_eq!(godot_text(&p), before);
+    assert!(
+        fs::read_to_string(p.dir.join("gdam.toml"))
+            .unwrap()
+            .contains("editor_plugin = false")
+    );
+    // Default: a fresh add enables the plugin; remove disables it again.
+    let q = dev_project(&dir.path().join("q"));
+    q.save_manifest(&Manifest::default()).unwrap();
+    commands::add(&q, &n, "dev/addon@v1", false, false).unwrap();
+    assert!(godot_text(&q).contains(PLUGIN));
+    commands::remove(&q, &n, "dev/addon").unwrap();
+    assert!(!godot_text(&q).contains(PLUGIN));
 }

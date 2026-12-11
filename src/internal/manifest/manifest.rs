@@ -37,6 +37,9 @@ pub struct Addon {
     /// Accept a release whose GitHub `immutable` flag is not true.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mutable: bool,
+    /// `editor_plugin = false` means gdam never enables this addon's editor plugin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor_plugin: Option<bool>,
     #[serde(skip)]
     pub link: Option<Link>,
 }
@@ -66,6 +69,12 @@ fn string(value: Option<&Value>) -> Result<String> {
         _ => bail!("expected string"),
     }
 }
+impl Addon {
+    /// False only when the project entry says `editor_plugin = false`.
+    pub fn allows_editor_plugin(&self) -> bool {
+        self.editor_plugin != Some(false)
+    }
+}
 impl<'de> Deserialize<'de> for Addon {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let value = Value::deserialize(d)?;
@@ -78,7 +87,7 @@ impl<'de> Deserialize<'de> for Addon {
                 .ok_or_else(|| anyhow::anyhow!("addon must be an object"))?;
             for key in m.keys() {
                 match key.as_str() {
-                    "tag" | "mutable" => {}
+                    "tag" | "mutable" | "editor_plugin" => {}
                     "version" => bail!(
                         "legacy gdam.json version field is unsupported; run `gdam add owner/addon@<exact-tag>` to create a new manifest"
                     ),
@@ -94,6 +103,11 @@ impl<'de> Deserialize<'de> for Addon {
                     None | Some(Value::Null) => false,
                     Some(Value::Bool(v)) => *v,
                     _ => bail!("mutable must be boolean"),
+                },
+                editor_plugin: match m.get("editor_plugin") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Bool(v)) => Some(*v),
+                    _ => bail!("editor_plugin must be boolean"),
                 },
                 link: None,
             })
@@ -218,6 +232,12 @@ impl Manifest {
         }
         fsutil::atomic(path, &Self::source_bytes(self)?, 0o644)
     }
+    /// Whether gdam may enable the editor plugin of `name`; addons without an entry (dependencies) may.
+    pub fn allows_editor_plugin(&self, name: &str) -> bool {
+        self.addons
+            .get(name)
+            .is_none_or(Addon::allows_editor_plugin)
+    }
     /// Addons the project accepts as non-immutable releases.
     pub fn mutables(&self) -> std::collections::BTreeSet<String> {
         self.addons
@@ -272,6 +292,21 @@ mod source_tests {
         let legacy = Manifest::parse(br#"{"addons":null,"package":null}"#).unwrap();
         assert!(legacy.addons.is_empty());
         assert!(legacy.package.is_empty());
+    }
+    #[test]
+    fn editor_plugin_false_roundtrips_and_must_be_boolean() {
+        let m = Manifest::parse_source(
+            b"[addons.'a/b']\ntag = 'v1'\neditor_plugin = false\n[addons.'c/d']\ntag = 'v1'\n",
+        )
+        .unwrap();
+        assert!(!m.allows_editor_plugin("a/b"));
+        assert!(m.allows_editor_plugin("c/d") && m.allows_editor_plugin("unlisted/x"));
+        let text = String::from_utf8(Manifest::source_bytes(&m).unwrap()).unwrap();
+        assert_eq!(text.matches("editor_plugin = false").count(), 1);
+        assert!(
+            !Manifest::parse_source(text.as_bytes()).unwrap().addons["a/b"].allows_editor_plugin()
+        );
+        assert!(Manifest::parse_source(b"[addons.'a/b']\ntag='v1'\neditor_plugin='no'\n").is_err());
     }
     #[test]
     fn legacy_at_keys_are_read_and_normalised_and_mutable_roundtrips() {

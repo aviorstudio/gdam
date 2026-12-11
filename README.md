@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 9ec186356cc7a8c0a272a6976bda5b794da564ddb3729011656bb0ec17fe8d53 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: b7ad53a7f7418ac9e35f83b83c41d286218fd5a44d060e12ef792b09d2461344 -->
 
 # gdam
 
@@ -134,6 +134,39 @@ tag = "v0.0.1"
 
 Do not copy credentials into tracked source files.
 
+## Editor plugins
+
+An addon whose archive has a `script` entry in `plugin.cfg` is an editor plugin.
+`gdam add`, `gdam update` and a full `gdam install` (one that resolves, not
+`--frozen-lockfile` or `--offline`) enable it by adding its `plugin.cfg` to
+`[editor_plugins]` in `project.godot`. To keep an addon's plugin off, set
+`editor_plugin = false` on its `gdam.toml` entry, or add it with
+`--no-editor-plugin`:
+
+```sh
+gdam add owner/repo@tag --no-editor-plugin
+```
+
+```toml
+[addons."owner/repo"]
+tag = "v1.0.0"
+editor_plugin = false   # never enable this addon's editor plugin
+```
+
+gdam never enables a plugin whose entry says `false`; it does not disable one
+that is already enabled, so remove the `project.godot` entry yourself in that
+case. A later `gdam add` or `update` of the same addon keeps the option unless
+you change `gdam.toml`. The option applies to project entries only: a plugin
+addon installed purely as another addon's dependency is enabled by default, so
+list it in `gdam.toml` with `editor_plugin = false` to keep it off.
+
+`gdam install --frozen-lockfile` and `gdam install --offline` restore addon
+folders only. They never modify `project.godot`, even when the lock marks an
+addon as an editor plugin that the project has not enabled. `gdam remove`
+always disables the addon's plugin entry (the addon is leaving the project).
+`gdam.lock` is unchanged: it records the archive's `editor_plugin` fact, and the
+manifest option is applied at install time, so it cannot make a lock stale.
+
 ## Dependencies
 
 An addon can depend on other addons. Its release archive ships a `gdam.toml` (or
@@ -193,7 +226,7 @@ for it. `gdam add`, `gdam update` and `gdam remove` resolve and rewrite it.
 (same pins, same `mutable` opt-ins), making no GitHub API calls, and verifies every
 download against the locked digest before extracting a byte. When `gdam.toml` has
 changed it re-resolves and rewrites the lock; `gdam install --frozen-lockfile`
-fails instead, which is what CI should run. Commit the lock.
+fails instead, which is what CI should run. Frozen installs change only addon folders, never `project.godot`. Commit the lock.
 
 A format 1 lock (from the registry-based gdam 0.2) is refused by `--frozen-lockfile`
 and upgraded by a plain `gdam install`.

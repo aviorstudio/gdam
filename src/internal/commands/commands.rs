@@ -30,12 +30,23 @@ fn collision(m: &Manifest, name: &str) -> Result<String> {
     }
     Ok(dir)
 }
-pub fn add(p: &Project, network: &Network, s: &str, mutable: bool) -> Result<()> {
+pub fn add(
+    p: &Project,
+    network: &Network,
+    s: &str,
+    mutable: bool,
+    no_editor_plugin: bool,
+) -> Result<()> {
     let pkg = package(s)?;
     let name = pkg.name();
     let mut m = p.manifest()?;
     let old = m.addons.get(&name).cloned().unwrap_or_default();
     let mutable = mutable || old.mutable;
+    let editor_plugin = if no_editor_plugin {
+        Some(false)
+    } else {
+        old.editor_plugin
+    };
     let r = install::ResolvedRoot::resolve(
         network,
         &name,
@@ -48,6 +59,7 @@ pub fn add(p: &Project, network: &Network, s: &str, mutable: bool) -> Result<()>
         let mut old = old;
         old.tag = r.tag().into();
         old.mutable = mutable;
+        old.editor_plugin = editor_plugin;
         m.addons.insert(name.clone(), old.clone());
         p.save_manifest(&m)?;
         crate::progress!("updated {name}@{} (linked)", old.tag);
@@ -59,6 +71,7 @@ pub fn add(p: &Project, network: &Network, s: &str, mutable: bool) -> Result<()>
         Addon {
             tag: r.tag().into(),
             mutable,
+            editor_plugin,
             link: old.link,
         },
     );
@@ -139,7 +152,14 @@ pub fn link(p: &Project, network: &Network, s: &str, path: Option<&str>) -> Resu
     let mut m = p.manifest()?;
     let existing = m.addons.get(&name).cloned();
     let editor = existing.as_ref().is_some_and(|a| {
-        install::resolve_release(network, &name, &a.tag, a.mutable, &install::default_cache())
+        a.allows_editor_plugin()
+            && install::resolve_release(
+                network,
+                &name,
+                &a.tag,
+                a.mutable,
+                &install::default_cache(),
+            )
             .is_ok_and(|r| r.identity.editor_plugin)
     });
     let mut addon = existing.unwrap_or_default();
@@ -214,6 +234,7 @@ pub fn unlink(p: &Project, network: &Network, s: &str) -> Result<()> {
     require(linked(&a), format!("addon is not linked: {name}"))?;
     let target = absolute(&p.dir, &a.link.as_ref().unwrap().path)?;
     a.link.as_mut().unwrap().enabled = false;
+    let plugin_ok = a.allows_editor_plugin();
     let dir = dir_name(&name).map_err(|e| input(format!("{e:#}")))?;
     if p.root.try_exists("project.godot")? {
         aliases(p, &m, &name, &dir, &target)?;
@@ -241,7 +262,7 @@ pub fn unlink(p: &Project, network: &Network, s: &str) -> Result<()> {
     p.copy(&root, &dst)?;
     m.addons.insert(name.clone(), a);
     p.save_manifest(&m)?;
-    if r.identity.editor_plugin && p.set_plugin(&cfg, true)? {
+    if r.identity.editor_plugin && plugin_ok && p.set_plugin(&cfg, true)? {
         crate::progress!("enabled {cfg}");
     }
     crate::progress!("unlinked {name}");
