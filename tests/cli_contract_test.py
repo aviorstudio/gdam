@@ -162,11 +162,13 @@ class NativeCLI(unittest.TestCase):
             locked = json.dumps({'version': 2, 'requirements': {name: 'v1'}, 'addons': {name+'@v1': release}}, indent=4).encode()
             (self.project/'gdam.lock').write_bytes(locked)
             before = inventory(self.project)
+            godot = (self.project/'project.godot').read_bytes()
             result = invoke(BINARY, self.project, 'install', '--offline', '--cache-dir', str(cache))
             if valid:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue((self.project/'addons/@test_addon/plugin.cfg').is_file())
-                self.assertIn('res://addons/@test_addon/plugin.cfg', (self.project/'project.godot').read_text())
+                self.assertNotIn('plugin.cfg', (self.project/'project.godot').read_text())
+                self.assertEqual((self.project/'project.godot').read_bytes(), godot)
             else:
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(inventory(self.project), before)
