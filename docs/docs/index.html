@@ -28,6 +28,7 @@
   <aside class="on-page">
     <nav aria-label="On this page">
       <details open><summary>Setup</summary><div class="on-page-subsections" role="group" aria-label="Setup topics"><a href="#setup">Keep the manifest and lock together</a>
+<a href="#editor-plugins">Choose which editor plugins are enabled</a>
 <a href="#access">Connect to GitHub</a>
 <a href="#immutable">Accept only immutable releases</a></div></details>
       <details open><summary>Usage</summary><div class="on-page-subsections" role="group" aria-label="Usage topics"><a href="#usage">Select and change tagged releases</a>
@@ -51,6 +52,10 @@
 <p><code>gdam.toml</code> holds the project’s addon tags, keyed by GitHub repository (<code>owner/repo</code>). The older <code>@owner/repo</code> keys are still read and are rewritten when a command updates the manifest. <code>gdam.lock</code> records the resolved releases, asset digests and install paths. <code>gdam.link.toml</code> holds local checkout links. Review the manifest and lock diff together after each dependency change.</p><div class="listing"><div class="listing-bar"><strong><span class="file-icon" aria-hidden="true"></span>gdam.toml</strong><button type="button" class="copy" data-copy aria-label="Copy gdam.toml" title="Copy" hidden></button></div><pre tabindex="0"><code>[addons.&quot;aviorstudio/gd-audio&quot;]
 tag = &quot;v0.0.2&quot;
 mutable = true  # only when the release is not immutable</code></pre></div>
+</section>
+<section>
+  <h3 id="editor-plugins">Choose which editor plugins are enabled</h3>
+<p><code>gdam add</code>, <code>gdam update</code> and a resolving <code>gdam install</code> enable an addon&rsquo;s editor plugin in <code>project.godot</code>. To keep it off, add the addon with <code>--no-editor-plugin</code> or set <code>editor_plugin = false</code> on its <code>gdam.toml</code> entry; gdam then never enables it, though it does not switch off an entry already present. <code>gdam install --frozen-lockfile</code> and <code>--offline</code> restore addon folders only and never modify <code>project.godot</code>. <code>gdam remove</code> disables the addon&rsquo;s plugin entry. A plugin addon pulled in only as a dependency is enabled unless you list it in <code>gdam.toml</code> with <code>editor_plugin = false</code>.</p><div class="listing"><div class="listing-bar"><strong><span class="terminal-icon" aria-hidden="true"></span>Terminal</strong><button type="button" class="copy" data-copy aria-label="Copy commands" title="Copy" hidden></button></div><pre tabindex="0"><code>gdam add owner/addon@v1.0.0 --no-editor-plugin</code></pre></div>
 </section>
 <section>
   <h3 id="access">Connect to GitHub</h3>
@@ -85,7 +90,7 @@ gdam unlink owner/addon</code></pre></div>
 <div class="docs-sections">
 <section>
   <h3 id="frozen">Require an exact lock in CI</h3>
-<figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam install --frozen-lockfile</code><button type="button" class="copy" data-copy aria-label="Copy check the lock and restore addons command" title="Copy" hidden></button></figcaption><img src="../assets/lock.png" width="900" height="520" alt="A frozen install restores GD Audio. The lock records the tag, asset identity, and install path." loading="lazy"></figure><p>A missing or stale lock fails a frozen install; so does a lock whose <code>mutable</code> opt-ins no longer match <code>gdam.toml</code>. A format 1 lock from gdam 0.2 is refused with a prompt to run <code>gdam install</code>, which upgrades it to format 2. On your development machine, run <code>gdam install</code> to resolve intended changes before committing the refreshed lock. For automated consumers, <code>gdam --json install --frozen-lockfile</code> emits a single result document on stdout.</p>
+<figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gdam install --frozen-lockfile</code><button type="button" class="copy" data-copy aria-label="Copy check the lock and restore addons command" title="Copy" hidden></button></figcaption><img src="../assets/lock.png" width="900" height="520" alt="A frozen install restores GD Audio. The lock records the tag, asset identity, and install path." loading="lazy"></figure><p>A missing or stale lock fails a frozen install; so does a lock whose <code>mutable</code> opt-ins no longer match <code>gdam.toml</code>. A format 1 lock from gdam 0.2 is refused with a prompt to run <code>gdam install</code>, which upgrades it to format 2. On your development machine, run <code>gdam install</code> to resolve intended changes before committing the refreshed lock. A frozen install changes only the addon folders and never modifies <code>project.godot</code>. For automated consumers, <code>gdam --json install --frozen-lockfile</code> emits a single result document on stdout.</p>
 </section>
 <section>
   <h3 id="source">Verify gdam from source</h3>

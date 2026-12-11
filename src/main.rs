@@ -4,7 +4,7 @@ use gdam::{
 use std::{path::PathBuf, time::Duration};
 fn usage() -> String {
     String::from(
-        "gdam - Godot addon manager (GitHub Releases addon installer)\n\nUsage:\n  gdam --version\n  gdam init\n  gdam add owner/repo[@tag] [--mutable]\n  gdam update owner/repo@tag [--mutable]\n  gdam install [--frozen-lockfile] [--offline] [--cache-dir DIR]\n  gdam remove owner/repo\n  gdam link owner/repo [local_path]\n  gdam unlink owner/repo\n  gdam unlink --all\n\nOnly immutable GitHub releases are accepted unless an addon is marked `mutable = true` (gdam add --mutable).\n\nMachine results: gdam --json COMMAND [arguments] emits one JSON document; progress uses stderr.\n\nEnvironment:\n  GITHUB_TOKEN or GH_TOKEN  Optional GitHub token to avoid rate limits.",
+        "gdam - Godot addon manager (GitHub Releases addon installer)\n\nUsage:\n  gdam --version\n  gdam init\n  gdam add owner/repo[@tag] [--mutable] [--no-editor-plugin]\n  gdam update owner/repo@tag [--mutable] [--no-editor-plugin]\n  gdam install [--frozen-lockfile] [--offline] [--cache-dir DIR]\n  gdam remove owner/repo\n  gdam link owner/repo [local_path]\n  gdam unlink owner/repo\n  gdam unlink --all\n\nEditor plugins: add, update and a full install enable an addon's editor plugin in project.godot unless its gdam.toml entry has `editor_plugin = false` (gdam add --no-editor-plugin). `install --frozen-lockfile` and `install --offline` never modify project.godot. `remove` always disables the plugin entry.\n\nOnly immutable GitHub releases are accepted unless an addon is marked `mutable = true` (gdam add --mutable).\n\nMachine results: gdam --json COMMAND [arguments] emits one JSON document; progress uses stderr.\n\nEnvironment:\n  GITHUB_TOKEN or GH_TOKEN  Optional GitHub token to avoid rate limits.",
     )
 }
 fn help() {
@@ -23,6 +23,7 @@ struct Args {
     install: install::Options,
     all: bool,
     mutable: bool,
+    no_editor_plugin: bool,
     help: bool,
 }
 fn parse(command: &str, args: Vec<String>) -> Result<Args> {
@@ -62,6 +63,7 @@ fn parse(command: &str, args: Vec<String>) -> Result<Args> {
             }
             ("unlink", "all") => out.all = boolean(value)?,
             ("add" | "update", "mutable") => out.mutable = boolean(value)?,
+            ("add" | "update", "no-editor-plugin") => out.no_editor_plugin = boolean(value)?,
             (_, "help" | "h") => {
                 out.help = true;
                 return Ok(out);
@@ -195,7 +197,13 @@ fn run() -> Result<u8> {
     let network = Network::new(Duration::from_secs(seconds))?;
     let result = Project::with_mutation(|project| {
         match command.as_str() {
-            "add" | "update" => commands::add(project, &network, &p[0], parsed.mutable)?,
+            "add" | "update" => commands::add(
+                project,
+                &network,
+                &p[0],
+                parsed.mutable,
+                parsed.no_editor_plugin,
+            )?,
             "remove" | "rm" => commands::remove(project, &network, &p[0])?,
             "link" => commands::link(project, &network, &p[0], p.get(1).map(String::as_str))?,
             "unlink" if parsed.all => commands::unlink_all(project, &network)?,

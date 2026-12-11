@@ -474,7 +474,13 @@ fn install_plan(
             uid::regenerate(project, &c.path)
                 .with_context(|| format!("regenerating uids in {}", c.path))?;
         }
-        if has_godot && c.release.identity.editor_plugin && !c.nested {
+        // Frozen and offline installs restore addon folders only; project.godot stays untouched.
+        if has_godot
+            && !frozen
+            && c.release.identity.editor_plugin
+            && !c.nested
+            && m.allows_editor_plugin(&c.release.identity.name)
+        {
             let cfg = format!("res://{}/plugin.cfg", c.path);
             if project.set_plugin(&cfg, true)? {
                 crate::progress!("enabled {cfg}");
