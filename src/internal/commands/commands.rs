@@ -37,6 +37,23 @@ pub fn add(
     mutable: bool,
     no_editor_plugin: bool,
 ) -> Result<()> {
+    add_with_cache(
+        p,
+        network,
+        s,
+        mutable,
+        no_editor_plugin,
+        &install::default_cache(),
+    )
+}
+pub(crate) fn add_with_cache(
+    p: &Project,
+    network: &Network,
+    s: &str,
+    mutable: bool,
+    no_editor_plugin: bool,
+    cache: &Path,
+) -> Result<()> {
     let pkg = package(s)?;
     let name = pkg.name();
     let mut m = p.manifest()?;
@@ -47,14 +64,8 @@ pub fn add(
     } else {
         old.editor_plugin
     };
-    let r = install::ResolvedRoot::resolve(
-        network,
-        &name,
-        &pkg.tag,
-        mutable,
-        &install::default_cache(),
-    )
-    .map_err(|e| input(format!("{e:#}")))?;
+    let r = install::ResolvedRoot::resolve(network, &name, &pkg.tag, mutable, cache)
+        .map_err(|e| input(format!("{e:#}")))?;
     if linked(&old) {
         let mut old = old;
         old.tag = r.tag().into();
@@ -75,7 +86,7 @@ pub fn add(
             link: old.link,
         },
     );
-    install::install_with_root(p, network, &m, &r)?;
+    install::install_with_root(p, network, &m, &r, cache)?;
     p.save_manifest(&m)
 }
 pub fn remove(p: &Project, network: &Network, s: &str) -> Result<()> {
