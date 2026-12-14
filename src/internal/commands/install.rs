@@ -304,8 +304,13 @@ pub(crate) fn install_with_root(
     network: &Network,
     m: &Manifest,
     root: &ResolvedRoot<'_>,
+    cache: &Path,
 ) -> Result<()> {
-    install_plan(project, network, &Options::default(), m, Some(root))
+    let opts = Options {
+        cache: cache.to_owned(),
+        ..Options::default()
+    };
+    install_plan(project, network, &opts, m, Some(root))
 }
 fn install_plan(
     project: &Project,
