@@ -169,7 +169,7 @@ fn rel(id: i64, tag: &str, immutable: bool, assets: Vec<Asset>) -> Rel {
     }
 }
 fn sha(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 fn rel_json(r: &Rel) -> Value {
     json!({"id":r.id,"tag_name":r.tag,"draft":r.draft,"prerelease":r.prerelease,

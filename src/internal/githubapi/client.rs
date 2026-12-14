@@ -51,7 +51,7 @@ fn copy_verified(
         length.is_none_or(|n| n == total),
         "release asset truncated: received {total} bytes"
     );
-    let got = format!("{:x}", hash.finalize());
+    let got = hex::encode(hash.finalize());
     if let Some(want) = want {
         ensure!(
             got == want,
