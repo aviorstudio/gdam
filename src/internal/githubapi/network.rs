@@ -48,7 +48,6 @@ impl Network {
         )
     }
     pub fn with_bases(github: &str, token: String, timeout: Duration) -> Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(15))

@@ -128,9 +128,16 @@ fn run() -> Result<u8> {
         }
         "--build-info" => {
             use sha2::{Digest, Sha256};
+            let lock_sha256 = hex::encode(Sha256::digest(include_bytes!("../Cargo.lock")));
             println!(
                 "{}",
-                serde_json::json!({"runtime":"rust","version":env!("GDAM_VERSION"),"source_commit":env!("GDAM_COMMIT"),"target":env!("GDAM_TARGET"),"lock_sha256":format!("{:x}",Sha256::digest(include_bytes!("../Cargo.lock")))})
+                serde_json::json!({
+                    "runtime": "rust",
+                    "version": env!("GDAM_VERSION"),
+                    "source_commit": env!("GDAM_COMMIT"),
+                    "target": env!("GDAM_TARGET"),
+                    "lock_sha256": lock_sha256,
+                })
             );
             return Ok(0);
         }

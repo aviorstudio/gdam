@@ -200,7 +200,7 @@ fn tree_digest(root: &Dir, start: &str) -> Result<String> {
     }
     let mut h = Sha256::new();
     walk(root, start, ".", &mut h)?;
-    Ok(format!("{:x}", h.finalize()))
+    Ok(hex::encode(h.finalize()))
 }
 fn check_parents(root: &Dir, path: &str) -> Result<()> {
     ensure!(valid_relative(path), "invalid project destination {path:?}");
