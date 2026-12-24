@@ -16,3 +16,5 @@ managed = ["nicodes/komizo/*"]
 name = "GDAM"
 kind = "tool"
 component = "gdam"
+[workflows]
+merge = "ci-legacy"
