@@ -148,7 +148,11 @@ jobs:
           test "$(git show -s --format=%P HEAD)" = "$AKROS_BASE $AKROS_HEAD"
       - uses: ./.akros
         with:
-          cache: cargo
+          cache: >-
+            ${{ matrix.target == 'x86_64-pc-windows-msvc' &&
+            (github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+             github.event_name == 'pull_request' && github.base_ref == 'main') &&
+            'cargo cargo-target' || 'cargo' }}
       - name: Prepare musl toolchain
         if: runner.os == 'Linux'
         run: |
