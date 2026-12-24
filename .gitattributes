@@ -2,3 +2,4 @@
 /README.md text eol=lf
 
 /vendor/cap-primitives/** -text
+/.github/workflows/merge.yml text eol=lf
