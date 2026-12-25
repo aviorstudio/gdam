@@ -3,3 +3,4 @@
 
 /vendor/cap-primitives/** -text
 /.github/workflows/merge.yml text eol=lf
+/.github/workflows/ci.yml text eol=lf
